@@ -188,6 +188,26 @@ workbench stdin prompt is available only through explicit `--stdin`;
 
 The built `engine-slice` executable has opt-in Tab completion. [Bash setup](docs/README.md#bash-completion) · [PowerShell setup](docs/README.md#powershell-completion)
 
+### Build and check a room from the command line
+
+Build with `cargo build --locked -p engine-slice`. Use a new directory for
+this example. The default build and the headless SQLite build both support it.
+
+```sh
+target/debug/engine-slice --app new Room
+target/debug/engine-slice --app add-box Room "East stand" 2 0 0
+target/debug/engine-slice --app objects Room
+target/debug/engine-slice --app route Room 0 -2.5 2
+target/debug/engine-slice --app move Room 1 -2 0 0
+target/debug/engine-slice --app route Room 0 -2.5 2
+```
+
+The first route goes around the starter crate. Moving it left opens a
+straight path. The last argument selects the moving box for this query.
+Omit it to use the first saved object. In an existing project, use the ID
+from `objects` or the record returned by `add-box`. See the
+[JSON fields and tested cases](docs/engineering-excellence/ENGINE-READINESS.md#scripted-scene-editing).
+
 ### Night Market
 
 Walk the five generated storefronts with WASD, look with the arrow keys,

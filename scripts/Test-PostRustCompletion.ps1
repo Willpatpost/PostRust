@@ -81,7 +81,8 @@ foreach ($mode in $modes) {
 $presentation = Get-Content -Raw -LiteralPath (Join-Path $sourceDir 'presentation_options.rs')
 $scenarios = Get-Content -Raw -LiteralPath (Join-Path $sourceDir 'soak_scenario.rs')
 $player = Get-Content -Raw -LiteralPath (Join-Path $sourceDir 'player_demo.rs')
-Assert-Candidates 'engine-slice --app ' (Read-Literals (Read-Function 'parse_app') 'action == "([a-z-]+)"')
+$project = Get-Content -Raw -LiteralPath (Join-Path $sourceDir 'project_cli.rs')
+Assert-Candidates 'engine-slice --app ' (Read-Literals $project '(?m)^\s*\("([a-z-]+)", \[')
 Assert-Candidates 'engine-slice --sim --presence ' (Read-Literals (Read-Function 'parse_presence') '"([a-z-]+)" =>')
 $presentArms = (Read-Literals $presentation '(?m)^\s*(.+?) => Some\(PresentModePreference::') -join ' '
 Assert-Candidates 'engine-slice --render --present ' (Read-Literals $presentArms '"([a-z-]+)"')

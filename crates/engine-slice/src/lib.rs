@@ -89,6 +89,7 @@ pub mod frame_timing;
 pub mod garage_demo;
 #[cfg(feature = "presentation")]
 pub mod garage_scene;
+pub mod json_string;
 pub mod math;
 pub mod npc;
 pub mod npc_memory_lane;

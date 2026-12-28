@@ -7,7 +7,8 @@
 //! under the default-on `presentation` feature. The headless
 //! configuration builds it as an EMPTY test binary; the PURE legs of
 //! the street play core live in the feature-independent
-//! `street_product.rs`.)
+//! `street_product.rs`.) The project-backed sign and route tests also
+//! require SQLite, like the shared sign-edit fixtures they use.
 //!
 //! The ladder cooks the product row to REAL PRCOOK02 files, departs
 //! lots through the ONLY interface the renderer has today (whole-
@@ -326,17 +327,6 @@ fn json_obj(fields: &[(&str, String)]) -> String {
         .map(|(k, v)| format!("{}:{}", json_str(k), v))
         .collect();
     format!("{{{}}}", body.join(","))
-}
-
-fn source_identity_fields() -> Vec<(&'static str, String)> {
-    let mut fields = Vec::new();
-    if let Ok(revision) = std::env::var("POSTRUST_SOURCE_REVISION") {
-        fields.push(("source_revision", json_str(&revision)));
-    }
-    if let Ok(tree) = std::env::var("POSTRUST_SOURCE_TREE") {
-        fields.push(("source_tree", json_str(&tree)));
-    }
-    fields
 }
 
 fn hex32(bytes: &[u8; 32]) -> String {
@@ -4409,6 +4399,7 @@ mod product_integration {
 /// assignments never ride the op stack — `undo()` still steps value
 /// ops (moves), and the battery witnesses the two histories'
 /// orthogonality in both directions.
+#[cfg(feature = "sqlite")]
 mod active_sign_coldstart {
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -5424,6 +5415,7 @@ mod active_sign_coldstart {
 // project's own recovery law — never a remembered binding.
 // ===================================================================
 
+#[cfg(feature = "sqlite")]
 mod experience_connect {
     use std::collections::HashSet;
     use std::fs;
@@ -5856,7 +5848,6 @@ mod experience_connect {
     /// (attach) sets. The typed refusals answer identically from both
     /// surfaces too. What is compared is the BINDING, never the
     /// sqlite container's bytes.
-    #[cfg(feature = "sqlite")]
     #[test]
     fn the_scripted_arm_and_the_shared_command_produce_the_same_binding() {
         let root = scratch_root("dual");
@@ -6481,6 +6472,7 @@ mod experience_connect {
 /// `scripts/use-route.sh`. The A/B protocol compares two builds of
 /// the SAME tree with the SAME table; the paired-comparison
 /// arithmetic lives in `scripts/use-route-summary.py`.
+#[cfg(feature = "sqlite")]
 mod representative_use {
     use std::fs;
     use std::path::Path;
@@ -6496,6 +6488,17 @@ mod representative_use {
 
     use engine_slice::app::{AssetDurability, ProjectService};
     use engine_slice::math::{camera_view, mul, perspective};
+
+    fn source_identity_fields() -> Vec<(&'static str, String)> {
+        let mut fields = Vec::new();
+        if let Ok(revision) = std::env::var("POSTRUST_SOURCE_REVISION") {
+            fields.push(("source_revision", json_str(&revision)));
+        }
+        if let Ok(tree) = std::env::var("POSTRUST_SOURCE_TREE") {
+            fields.push(("source_tree", json_str(&tree)));
+        }
+        fields
+    }
 
     /// The documented frame budget: 1/60 s in nanoseconds (the
     /// `frame_grouping` law's number, the product's `--fps 60`

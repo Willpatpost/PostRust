@@ -368,28 +368,7 @@ struct EncounterArgs {
 }
 
 #[cfg(feature = "sqlite")]
-enum ProjectAction {
-    New,
-    Open,
-    Move {
-        id: u64,
-        translation: [f32; 3],
-    },
-    /// THE SCRIPTED BIND SURFACE: bind one EXISTING registered sign
-    /// identity to one object through the shared command
-    /// (`ProjectService::bind_sign` — the same implementation the
-    /// hub's human bind form drives; the assignment door the
-    /// active-sign cold-start battery proved).
-    BindSign {
-        id: u64,
-        sign: engine_slice::app::AssetRef,
-    },
-    Route(engine_slice::app::play::RoomGoal),
-    /// Read the durable active assignment without changing the project.
-    ActiveSign {
-        id: u64,
-    },
-}
+mod project_cli;
 
 /// The one parsed command (E11): typed per-mode options, validated
 /// in full before any store, window, or workload initialization.
@@ -454,7 +433,7 @@ enum Command {
     AppHub,
     #[cfg(feature = "sqlite")]
     AppProject {
-        action: ProjectAction,
+        action: project_cli::Action,
         root: PathBuf,
     },
     // E10: the interactive/window modes — the payloads are
@@ -555,44 +534,6 @@ fn no_option_mode(mode: &str, args: &[String], command: Command) -> Result<Comma
 /// guard, mode selection, option validation, and the relational
 /// rules all complete here — before any store, window, or workload
 /// initialization in `main`'s dispatch.
-/// The create/open arms' success line: the project's FIRST object
-/// (a fresh project's born object — the two lifecycle modes' own
-/// contract; the MOVE arm reports the changed object instead, the
-/// E03 law). Gated to the app-project arms' own composition
-/// (`ProjectService` exists only there — an ungated reference
-/// broke the sqlite-off binary builds, the #301 CI's slice leg).
-#[cfg(feature = "sqlite")]
-fn first_object_line(project: &engine_slice::app::ProjectService, status: &str) -> String {
-    let object = project.object();
-    // TRS-EXP item 3: the condition exposed to the CLI — a
-    // document carrying a zero scale axis (a legacy state the
-    // history route can legitimately return to) appends the
-    // warning line naming the repair path.
-    let zero_scaled = project
-        .document()
-        .objects()
-        .iter()
-        .filter(|object| object.scale.contains(&0.0))
-        .count();
-    let warning = if zero_scaled == 0 {
-        String::new()
-    } else {
-        format!(
-            "\nwarning: {zero_scaled} object(s) carry a zero scale axis (a legacy \
-             state) — repair with a nonzero scale"
-        )
-    };
-    format!(
-        "{status} project {:?} at {} (tick {})\nobject {} {:?} at {:?}{warning}",
-        project.name(),
-        project.root().display(),
-        project.clock_tick(),
-        object.id,
-        object.name,
-        object.translation,
-    )
-}
-
 fn parse_command(argv: &[String]) -> Result<Command, String> {
     let args: &[String] = argv.get(1..).unwrap_or(&[]);
     // Help wins from any position (the historical precedence: the
@@ -671,7 +612,7 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
     };
     match mode {
         #[cfg(feature = "sqlite")]
-        "--app" => parse_app(args),
+        "--app" => project_cli::parse(args),
         #[cfg(not(feature = "sqlite"))]
         "--app" => Err("--app requires the sqlite feature".to_owned()),
         // The 2026-12-02 front-door ruling: the workbench prompt is
@@ -972,83 +913,6 @@ fn parse_timeline_key(line: &str) -> Result<engine_slice::timeline::TimelineKey,
             Ok(engine_slice::timeline::TimelineKey::Goto(tick))
         }
     }
-}
-
-/// `--app` — the SQLite editor-project commands. Every arm's root
-/// directory goes through the ONE shared value-take
-/// ([`soak_scenario::value_after`], the same refusal the five soak
-/// flags and the demo-persist skip use), so a flag-shaped token can
-/// never become a project name: at the pre-fix tree `--app new
-/// --no-overlay` created a project literally named `--no-overlay`
-/// (the na4-recorded SHELL-01 residual, closed by the 2026-12-01
-/// §2d dispatch). The take sits at the action's position, so the
-/// refusal names the command and the eaten token — and precedes all
-/// filesystem work.
-#[cfg(feature = "sqlite")]
-fn parse_app(args: &[String]) -> Result<Command, String> {
-    let (root, action) = match args {
-        #[cfg(feature = "presentation")]
-        [flag] if flag == "--app" => return Ok(Command::AppHub),
-        #[cfg(not(feature = "presentation"))]
-        [flag] if flag == "--app" => return Err(presentation_refusal(flag)),
-        [flag, action, _] if flag == "--app" && action == "new" => (
-            engine_slice::soak_scenario::value_after("--app new", args, 1)?,
-            ProjectAction::New,
-        ),
-        [flag, action, _] if flag == "--app" && action == "open" => (
-            engine_slice::soak_scenario::value_after("--app open", args, 1)?,
-            ProjectAction::Open,
-        ),
-        [flag, action, _, id, x, y, z] if flag == "--app" && action == "move" => {
-            let root = engine_slice::soak_scenario::value_after("--app move", args, 1)?;
-            let coordinate = |text: &str| {
-                text.parse::<f32>()
-                    .ok()
-                    .filter(|value| value.is_finite())
-                    .ok_or_else(|| {
-                        format!("expected a finite translation coordinate, got {text:?}")
-                    })
-            };
-            let id = parse_u64("object ID", id)?;
-            let translation = [coordinate(x)?, coordinate(y)?, coordinate(z)?];
-            (root, ProjectAction::Move { id, translation })
-        }
-        [flag, action, _, x, z] if flag == "--app" && action == "route" => {
-            let root = engine_slice::soak_scenario::value_after("--app route", args, 1)?;
-            let coord = |text: &str| {
-                text.parse::<f32>()
-                    .map_err(|_| "expected a quarter-metre coordinate".to_owned())
-            };
-            let goal = engine_slice::app::play::RoomGoal::at(coord(x)?, coord(z)?)?;
-            (root, ProjectAction::Route(goal))
-        }
-        [flag, action, _, id, hex] if flag == "--app" && action == "bind-sign" => {
-            let root = engine_slice::soak_scenario::value_after("--app bind-sign", args, 1)?;
-            let id = parse_u64("object ID", id)?;
-            let hash = engine_persist::hash::Hash::from_hex(hex)
-                .ok_or_else(|| format!("expected a 64-hex-digit sign identity, got {hex:?}"))?;
-            let sign = engine_slice::app::AssetRef {
-                kind: engine_slice::app::AssetKind::CookedTexture,
-                hash,
-            };
-            (root, ProjectAction::BindSign { id, sign })
-        }
-        [flag, action, _, id] if flag == "--app" && action == "active-sign" => {
-            let root = engine_slice::soak_scenario::value_after("--app active-sign", args, 1)?;
-            let id = parse_u64("object ID", id)?;
-            (root, ProjectAction::ActiveSign { id })
-        }
-        _ => {
-            return Err(
-                "usage: --app or --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z> or --app bind-sign <directory> <id> <sign-hex> or --app active-sign <directory> <id> or --app route <directory> <x> <z>"
-                    .to_owned(),
-            );
-        }
-    };
-    Ok(Command::AppProject {
-        action,
-        root: root.into(),
-    })
 }
 
 /// `--sim` — the Stage 3 headless simulation options. The old
@@ -1837,14 +1701,17 @@ Project commands
   --app                              Open the desktop project hub (SQLite, presentation)
   --app new <directory>              Create an editor project (SQLite)
   --app open <directory>             Recover an editor project (SQLite)
+  --app objects <directory>          List saved IDs, names, local transforms and geometry (JSON)
+  --app add-box <directory> <name> <x> <y> <z>
+                                    Save a new box and print its object record (JSON)
   --app move <directory> <id> <x> <y> <z>
                                     Save an authored object translation (SQLite)
   --app bind-sign <directory> <id> <sign-hex>
                                     Bind a registered cooked-texture sign identity to an
                                     object through the assignment door (SQLite)
-  --app route <directory> <x> <z>
+  --app route <directory> <x> <z> [object-id]
                                     Check a quarter-metre ground route from spawn (JSON)
-                                    Saved Play must admit the first object as the moving box
+                                    Choose the moving box by ID (default: first saved object)
   --app active-sign <directory> <id>
                                     Print the durable active assignment as JSON (SQLite)
 
@@ -2002,130 +1869,13 @@ fn main() {
             }
         }
         #[cfg(feature = "sqlite")]
-        Command::AppProject { action, root } => {
-            use engine_slice::app::ProjectService;
-            let result = (|| -> Result<(), String> {
-                // P0-EDITOR-2 stage 2 (E03): the MOVE success line
-                // reports the CHANGED object — the moved id's stable
-                // identity and committed pose, never the document's
-                // first object (the base tree printed `object 1
-                // "Crate"` after moving a named other object, a
-                // false postcondition output). The create/open arms
-                // keep the first-object line (their existing
-                // contract — a fresh project's born object).
-                let message = match action {
-                    ProjectAction::New => {
-                        let project = ProjectService::create(&root)?;
-                        let line = first_object_line(&project, "created");
-                        project.close()?;
-                        line
-                    }
-                    ProjectAction::Open => {
-                        let project = ProjectService::open(&root)?;
-                        let line = first_object_line(&project, "opened");
-                        project.close()?;
-                        line
-                    }
-                    ProjectAction::Move { id, translation } => {
-                        let mut project = ProjectService::open(&root)?;
-                        project.move_object(id, translation)?;
-                        let object = project
-                            .object_with(id)
-                            .cloned()
-                            .ok_or_else(|| format!("the scene has no object with ID {id}"))?;
-                        let line = format!(
-                            "saved project {:?} at {} (tick {})\nobject {} {:?} at {:?}",
-                            project.name(),
-                            project.root().display(),
-                            project.clock_tick(),
-                            object.id,
-                            object.name,
-                            object.translation,
-                        );
-                        project.close()?;
-                        line
-                    }
-                    ProjectAction::BindSign { id, sign } => {
-                        // The scripted half of the SHARED bind command:
-                        // the same `ProjectService::bind_sign` the hub's
-                        // human form drives. The success line names the
-                        // bound object, the sign identity, and the minted
-                        // definition — the witness a scripted client reads
-                        // back (never a hash-free "ok").
-                        let mut project = ProjectService::open(&root)?;
-                        let definition = project.bind_sign(id, sign)?;
-                        let object = project
-                            .object_with(id)
-                            .cloned()
-                            .ok_or_else(|| format!("the scene has no object with ID {id}"))?;
-                        let line = format!(
-                            "saved project {:?} at {} (tick {})\nobject {} {:?} bound sign {} through definition {}",
-                            project.name(),
-                            project.root().display(),
-                            project.clock_tick(),
-                            object.id,
-                            object.name,
-                            sign.hash.hex(),
-                            definition,
-                        );
-                        project.close()?;
-                        line
-                    }
-                    ProjectAction::Route(goal) => {
-                        use engine_core::navigation::RouteError;
-                        let project = ProjectService::open(&root)?;
-                        // Validate the saved scene under the editor's Play rules.
-                        // Release the writer even when admission refuses the scene.
-                        let session = project.derive_saved_play_instance_checked();
-                        project.close()?;
-                        match session?.route_from_spawn(goal) {
-                            Ok(path) => {
-                                use std::fmt::Write;
-                                let mut json = String::from(r#"{"reachable":true,"path":["#);
-                                for (index, [x, z]) in path.into_iter().enumerate() {
-                                    if index != 0 {
-                                        json.push(',');
-                                    }
-                                    write!(json, "[{x},{z}]").unwrap();
-                                }
-                                json.push_str("]}");
-                                json
-                            }
-                            Err(error) => {
-                                let reason = match error {
-                                    RouteError::StartBlocked => "start_blocked",
-                                    RouteError::GoalBlocked => "goal_blocked",
-                                    RouteError::Disconnected => "disconnected",
-                                    other => return Err(format!("invalid route query {other:?}")),
-                                };
-                                format!(r#"{{"reachable":false,"reason":"{reason}"}}"#)
-                            }
-                        }
-                    }
-                    ProjectAction::ActiveSign { id } => {
-                        let project = ProjectService::open(&root)?;
-                        project
-                            .object_with(id)
-                            .ok_or_else(|| format!("the scene has no object with ID {id}"))?;
-                        let line = match project.active_sign(id) {
-                            Some((definition, sign)) => format!(
-                                "{{\"object\":{id},\"active\":true,\"definition\":{definition},\"sign\":\"{}\"}}",
-                                sign.hash.hex()
-                            ),
-                            None => format!("{{\"object\":{id},\"active\":false}}"),
-                        };
-                        project.close()?;
-                        line
-                    }
-                };
-                println!("{message}");
-                Ok(())
-            })();
-            if let Err(error) = result {
+        Command::AppProject { action, root } => match project_cli::run(action, &root) {
+            Ok(message) => println!("{message}"),
+            Err(error) => {
                 eprintln!("error: {error}");
                 std::process::exit(1);
             }
-        }
+        },
         Command::ReplayRecord { root } => {
             match engine_slice::replay_report::record_canonical_package(&root) {
                 Ok(summary) => {
