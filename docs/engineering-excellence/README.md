@@ -9,6 +9,7 @@ also preserves the historical setup and orchestration instructions.
 
 | Question | Record |
 | --- | --- |
+| How does bloom handle thin lights and odd-sized windows? | [Coverage filter and GPU timings](DECISIONS.md#coverage-bloom) |
 | How can a script add a box, inspect saved objects and check a route? | [Room example](../../README.md#build-and-check-a-room-from-the-command-line), [contract and verification](ENGINE-READINESS.md#scripted-scene-editing) |
 | How do I run ORBIT and compare bounded district loads? | [Guide](../../examples/night-counter/record_booth/INTEGRATION.md) and [desktop results](DECISIONS.md#orbit-and-districts) |
 | Where are the shared counter project, packing, HDR filter and visibility results? | [Marquee](DECISIONS.md#marquee) and [walkthrough](../../README.md#night-market) |

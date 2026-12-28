@@ -400,7 +400,7 @@ else
 fi
 # (final-ci-pins, 2026-12-24 EST) Pin the measured release value as well as its variable wiring.
 blk=$(sed -n "/- name: Isolated release engine-renderer battery/,/RENDERER RELEASE RESULT-LINE MISMATCH/p" "$wf")
-for lit in 'expected=499' 'expected_results=13'; do
+for lit in 'expected=502' 'expected_results=13'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then note "renderer-release measured pin literal present: $lit"
   else failed "renderer-release measured pin literal ABSENT: $lit"; fi
 done
@@ -613,7 +613,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # Historical Foundations final-clamp increment de5b51ec: composed Linux core actual 817/3/26
 # (exit 0), at that increment the Linux shard sums were 2250/17/53. Other platforms were not inferred.
 # (final-ci-pins, 2026-12-24 EST) MEASURED Linux shard actuals: core 831/3/26, persist 935/0/14, renderer 499/14/13. Locked Linux and hosted Ubuntu agree; mirror sums are 2265/17/53. No other platform aggregate is inferred.
-aggregate_passed=2265
+# Coverage bloom adds three platform-independent renderer tests (499 -> 502).
+aggregate_passed=2268
 # (d2r re-hop-3 completion, 2026-12-20) the D2's renderer +3 composed on main 175894c5: 816 + 935 + 468 = 2219 — the CI actual across all three OSes (run 50590878305) + the lane postfix renderer gate green + the D2CONF fix directive; the release + shard sites move 465 -> 468 in the SAME commit (the lease law; core 816/3/25 + persist 935/0/14 + the renderer ignored 1 + results 9 all UNMOVED — the ignored aggregate 4 + the results aggregate 48 stand).
 # (cook-storage B2+B7 phase 1, 2026-12-19) The overnight hardening
 # controls renderer +4 composed on post-#318 main: 816 + 935 + 465 = 2216

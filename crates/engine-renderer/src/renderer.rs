@@ -806,9 +806,26 @@ impl Renderer {
         config: RenderConfig,
         filter: crate::post::PostFilter,
     ) -> Result<Renderer, RendererError> {
+        Self::new_with_post_filters(
+            window,
+            config,
+            crate::post::PostFilters {
+                scene: filter,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Choose the HDR scene and bloom filters independently. Postless frames
+    /// bypass both stages.
+    pub fn new_with_post_filters(
+        window: &SdlWindow,
+        config: RenderConfig,
+        filters: crate::post::PostFilters,
+    ) -> Result<Renderer, RendererError> {
         let atlas_text = AtlasText::default();
         let (mut ctx, validation_active, sync_validation) =
-            VulkanContext::new(window, atlas_text.atlas(), &config, filter)?;
+            VulkanContext::new(window, atlas_text.atlas(), &config, filters)?;
         // CA-12 (F12): the shared representable-capacity validation,
         // at construction, against the LIVE device — the audit's
         // "validate a shared representable capacity at construction;

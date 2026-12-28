@@ -12101,3 +12101,88 @@ room bounds or spawn clearance. Share the direct and inherited asset rules
 with Play. Use the existing creation journal for new boxes so scripts
 receive the same durable IDs as the editor. See the
 [verification record](ENGINE-READINESS.md#scripted-scene-editing).
+
+## Coverage bloom
+
+Thin emissive details can disappear from the bloom mip when the camera
+moves. In a 4×4 block the default filter thresholds one average of the
+four central pixels. The single-light test finds 12 placements with zero
+red contribution out of 16. Coverage mode thresholds each pixel before
+reduction and gives all 16 placements the same energy. This addresses
+subsampling in bloom. It cannot recover detail lost during rasterization.
+
+Keep centre sampling as the default for existing callers and captures.
+Select `BloomFilter::Coverage` through `Renderer::new_with_post_filters`
+or pass `--coverage-bloom` to After Rain. The scene filter is independent.
+Picking one bright pipeline at construction retains the same attachments,
+descriptors and blur passes. The cost is extra source reads, bounded by
+the screen footprint. At a multiple of four each mip cell reads 16 pixels.
+At fractional scales a pixel can straddle cells. Integer interval overlap
+assigns its shares without discarding the right or bottom border. A 7×7
+image reducing to 1×1 gives the largest footprint.
+
+The CPU reference uses absolute 64-bit endpoints. The shader uses
+cell-relative offsets and at most two comparisons per axis to skip the
+accumulated remainder. A width divisible by four allows four fixed reads
+per row. Keep the vertical accumulation loop. Fully unrolling both axes
+changed one byte in the Premiere capture on this device, so that version
+was discarded.
+
+### Workload and evidence
+
+Apple M1, MoltenVK 1.4.2, Rust 1.99.1, release Night Market, 1280×720.
+Baseline `87d87aa0` tree `33f4df056440f5a5fcec909ffe5806e4d98fdfff`,
+general coverage `50f6ad7d` tree `d41e955ad5289d4afd21d4210f9213c639885190`,
+row specialization tree `233ceb7852d3b16ddf33d2d0c8689ed5d4e2bdf6`.
+Timing and captures used the same emitted bloom bytes as the indicated
+trees. The final revision also tidies shader comments and adds device
+test coverage. Commands below exited 0 unless specified.
+
+Build each binary with
+`cargo build --locked --release -p engine-slice --example night_market`.
+Use the following commands with `market` set to the respective binary.
+The benchmark ran in table order, 48 warm-up frames and 480 samples per
+reflection setting, validation and readback disabled. Values are GPU
+milliseconds for the whole walk, median / p99, one run per mode.
+
+| Bright pass | Dry | Reflections |
+| --- | --- | --- |
+| Centre, final binary | 1.3237 / 2.3964 | 1.6408 / 2.7798 |
+| General coverage | 1.6939 / 2.8013 | 2.0623 / 3.0878 |
+| Coverage with aligned rows | 1.4145 / 2.5425 | 1.7212 / 2.8816 |
+
+```sh
+"$market" --marquee --smooth --compact-road --cull --bench-rain
+"$market" --marquee --smooth --compact-road --cull --coverage-bloom --bench-rain
+"$market" --marquee --smooth --compact-road --cull --check-rain "$centre"
+"$market" --marquee --smooth --compact-road --cull --coverage-bloom --check-rain "$marquee"
+"$market" --orbit-booth full --compact-road --coverage-bloom --check-rain "$orbit"
+```
+
+Use distinct new directories. With validation on, `diff -qr` between
+baseline and final centre outputs matched 11 PPMs. Comparing the general
+and specialized coverage outputs matched 11 Marquee and 13 ORBIT PPMs.
+The rejected fully unrolled experiment used the same Marquee command
+and failed `diff -qr` (exit 1). These measurements cover one device and
+viewport. Odd widths take the general path.
+
+On the row specialization tree, `cargo test --locked -p engine-renderer`
+and the same command with `--release` each measured 502 passed, 14 ignored,
+13 result lines. Three platform-independent tests cover phase energy,
+pixel shares and the final corner. The renderer pins rise from 499 to 502
+and the shard sum from 2265 to 2268. `cargo test --locked -p engine-wgslc`
+passed 41 tests. Adding `fs_coverage` moved 42 entry points to 43 across
+the same 22 modules. The repeated emission oracle changed only the bloom
+digest (`4ace36ff701bc9d822355252723079d35e175166bea68f205228fc0fae83bfff`).
+`spirv-val --target-env vulkan1.0 "$out/bloom.spv"` passed using the
+renderer build output directory.
+
+For SDL on macOS, a temporary main-thread harness compiled the two
+`render_post.rs` tests with `rustc --edition=2024` against the debug
+libraries from `cargo build --locked -p engine-slice --lib`. It called
+`post_pixels_match_post_rs_and_the_disc_blooms` and
+`post_discriminator_asymmetric_disc_and_bloom_lift` in sequence.
+The coverage captures differed from the CPU reference by at most 1/255
+at both 256×256 and 121×75. The centre controls missed the 2/255 budget
+at 440 and 320 pixels respectively. The existing Linux device job runs
+these tests through `SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_post -- --ignored --nocapture`.

@@ -115,7 +115,7 @@ fn every_corpus_module_parses_and_typechecks() {
         );
     }
     assert_eq!(modules, 22, "build.rs emits 22 modules");
-    assert_eq!(entry_points, 42, "the composed corpus has 42 entry points");
+    assert_eq!(entry_points, 43, "the composed corpus has 43 entry points");
 
     // Nine direct shaders, thirteen variant shells and 27 shared fragments.
     let mut all = Vec::new();

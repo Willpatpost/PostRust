@@ -336,7 +336,7 @@ fn reload(root: &Path, app: &ShellApp, renderer: Renderer, look: super::Look) ->
         app,
         validation,
         program,
-        look.filter(),
+        look.filters(),
     )?)
 }
 

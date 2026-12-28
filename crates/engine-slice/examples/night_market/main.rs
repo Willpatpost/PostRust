@@ -17,6 +17,7 @@ use engine_renderer::{
     DynamicLayers, ExperimentalScenePolicy, FrameCamera, FrameResult, FrameSubmission,
     OutputTarget, RenderConfig, Renderer, SceneFrame, ValidationPreference, WetFrame,
     lit_scene::LightParams,
+    post::{BloomFilter, PostFilter, PostFilters},
 };
 use engine_shell::{DriverPreference, InputSnapshot, Keycode, ShellApp, ShellConfig};
 use engine_slice::math::{camera_view, mul, perspective};
@@ -158,7 +159,7 @@ enum Look {
         marquee: bool,
         orbit: Option<Quality>,
         geometry: Geometry,
-        filter: engine_renderer::post::PostFilter,
+        filters: PostFilters,
     },
 }
 
@@ -225,10 +226,10 @@ impl Look {
         }
     }
 
-    fn filter(self) -> engine_renderer::post::PostFilter {
+    fn filters(self) -> PostFilters {
         match self {
-            Self::Original => engine_renderer::post::PostFilter::Native,
-            Self::AfterRain { filter, .. } => filter,
+            Self::Original => PostFilters::default(),
+            Self::AfterRain { filters, .. } => filters,
         }
     }
 
@@ -237,6 +238,7 @@ impl Look {
         let mut marquee = false;
         let mut orbit = None;
         let mut cull = false;
+        let mut coverage = false;
         let mut input = args;
         while let Some((arg, rest)) = input.split_first() {
             let selected = match arg.as_str() {
@@ -256,6 +258,7 @@ impl Look {
                 "--indexed" => &mut indexed,
                 "--cull" => &mut cull,
                 "--smooth" => &mut smooth,
+                "--coverage-bloom" => &mut coverage,
                 "--marquee" => &mut marquee,
                 _ => break,
             };
@@ -272,6 +275,7 @@ impl Look {
                     | "--shops"
                     | "--indexed"
                     | "--smooth"
+                    | "--coverage-bloom"
                     | "--marquee"
                     | "--cull"
                     | "--orbit-booth"
@@ -292,10 +296,17 @@ impl Look {
                     shops: shops || marquee || orbit.is_some(),
                     marquee: marquee || orbit.is_some(),
                     orbit,
-                    filter: if smooth {
-                        engine_renderer::post::PostFilter::SmoothEdges
-                    } else {
-                        engine_renderer::post::PostFilter::Native
+                    filters: PostFilters {
+                        scene: if smooth {
+                            PostFilter::SmoothEdges
+                        } else {
+                            PostFilter::Native
+                        },
+                        bloom: if coverage {
+                            BloomFilter::Coverage
+                        } else {
+                            BloomFilter::Centre
+                        },
                     },
                     road: if compact {
                         rain::Road::Compact
@@ -424,6 +435,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!(
                 "--orbit-booth full|mid   include Marquee and ORBIT (7 street, 8 album close-up)"
             );
+            println!("--coverage-bloom        include thin lights across the full HDR footprint");
             println!("--smooth                soften diagonal steps in the HDR image");
             if args != ["--help"] {
                 std::process::exit(2);
@@ -493,7 +505,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let district_scene = district_request
         .as_ref()
         .map(|_| rig::DistrictPlan::new(&scene));
-    let mut renderer = open_renderer(&app, validation, scene, look.filter())?;
+    let mut renderer = open_renderer(&app, validation, scene, look.filters())?;
     match args {
         #[cfg(feature = "sqlite")]
         [flag, _] if flag == "--district" || flag == "--district-culled" => {
@@ -559,17 +571,17 @@ fn open_renderer(
     app: &ShellApp,
     validation: ValidationPreference,
     scene: engine_renderer::SceneProgram,
-    filter: engine_renderer::post::PostFilter,
+    filters: PostFilters,
 ) -> Result<Renderer, engine_renderer::RendererError> {
-    let mut renderer = Renderer::new_with_post_filter(
+    let mut renderer = Renderer::new_with_post_filters(
         app.window(),
         RenderConfig {
             validation,
             ..Default::default()
         },
-        filter,
+        filters,
     )?;
-    println!("post_filter={filter:?}");
+    println!("post_filter={:?} bloom={:?}", filters.scene, filters.bloom);
     let vertices = scene.mesh.vertices.len();
     let (elements, index_bytes) = scene.indexed.as_ref().map_or((vertices, 0), |i| {
         (i.stream.len() as usize, i.stream.byte_len())
@@ -594,7 +606,6 @@ fn open_renderer(
 #[cfg(test)]
 mod options {
     use super::*;
-    use engine_renderer::post::PostFilter;
 
     #[test]
     fn booth_quality_is_explicit_and_cannot_consume_a_project_path() {
@@ -627,6 +638,7 @@ mod options {
     fn street_options_compose_and_never_become_project_paths() {
         let mut flags = [
             "--smooth",
+            "--coverage-bloom",
             "--indexed",
             "--cull",
             "--compact-road",
@@ -646,7 +658,10 @@ mod options {
                     orbit: None,
                     geometry: Geometry::Culled,
                     road: rain::Road::Compact,
-                    filter: PostFilter::SmoothEdges
+                    filters: PostFilters {
+                        scene: PostFilter::SmoothEdges,
+                        bloom: BloomFilter::Coverage
+                    }
                 }
             ));
             let flag = flags[0];
@@ -664,8 +679,8 @@ mod options {
             flags.rotate_left(1);
         }
         assert_eq!(
-            Look::parse(&["--rain".into()]).unwrap().0.filter(),
-            PostFilter::Native
+            Look::parse(&["--rain".into()]).unwrap().0.filters(),
+            PostFilters::default()
         );
     }
 }

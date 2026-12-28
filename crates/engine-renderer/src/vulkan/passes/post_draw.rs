@@ -18,10 +18,8 @@
 //!      bound to THIS pass's R16G16B16A16 attachments), ending
 //!      with the color attachment transitioned to
 //!      SHADER_READ_ONLY_OPTIMAL
-//!   2. the bright downsample — bloom.wgsl's `fs_bright`, one
-//!      fullscreen triangle into this slot's bloom_a (the 2×2
-//!      bilinear footprint, post.rs :: downsample_texel +
-//!      bright_pass_rgb)
+//!   2. the bright downsample — one fullscreen triangle into bloom_a,
+//!      using the central box (fs_bright) or area integration (fs_coverage)
 //!   3. the horizontal blur — `fs_blur_h`, bloom_a → bloom_b
 //!   4. the vertical blur — `fs_blur_v`, bloom_b → bloom_a (the
 //!      final mip)
@@ -988,7 +986,11 @@ impl PostResources {
             include_bytes!(concat!(env!("OUT_DIR"), "/bloom.spv")),
         )?;
         let bloom_result: Result<(), RendererError> = (|| {
-            for (entry, which) in [(c"fs_bright", 0usize), (c"fs_blur_h", 1), (c"fs_blur_v", 2)] {
+            let bright = match ctx.post_filters.bloom {
+                crate::post::BloomFilter::Centre => c"fs_bright",
+                crate::post::BloomFilter::Coverage => c"fs_coverage",
+            };
+            for (entry, which) in [(bright, 0usize), (c"fs_blur_h", 1), (c"fs_blur_v", 2)] {
                 let pipeline = Self::fullscreen_pipeline(
                     ctx,
                     bloom_module,
@@ -1036,7 +1038,7 @@ impl PostResources {
                  outside it"
             ))
         })?;
-        let post_spv = post_module_bytes(transfer, ctx.post_filter);
+        let post_spv = post_module_bytes(transfer, ctx.post_filters.scene);
         // L3g seam: as above.
         let post_module = super::create_shader_module(ctx, post_spv)?;
         let post_result = Self::fullscreen_pipeline(
