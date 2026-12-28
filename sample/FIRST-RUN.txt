@@ -111,8 +111,9 @@ C Close Project, P Play, I Import, Q Quit):
 
 - Select and move the crate: click it, drag along the floor, release.
   The move sets the dirty indicator; press S (Save) to commit it to
-  the project. Ctrl+Z undoes, Ctrl+Y redoes — each undo and redo is
-  itself journaled, so it commits immediately.
+  the project. Ctrl+Z undoes, Ctrl+Y redoes — both use journaled
+  history. Confirmed appends and verified no-ops advance the history;
+  stale or uncertain outcomes stop for reopen and reconciliation.
 - Click the crate, type a number into the inspector's X field, press
   Enter: the same edit through the numeric path (Esc cancels the
   entry).
@@ -124,8 +125,10 @@ C Close Project, P Play, I Import, Q Quit):
   simulation tick advances.
 - Press Esc (Stop): the authored room returns with its original
   state. Nothing done while playing changed the authored data.
-- Save, then quit with Q (or close the window — the journal makes
-  even a crash quit safe). Reopen the project from the hub: the
+- Save, then quit with Q (or close the window). The journal is designed
+  to preserve acknowledged work across process crashes within its
+  documented durability tiers; it is not a guarantee against every
+  OS or power-loss failure. Reopen the project from the hub: the
   crate has the same identity and the same transform.
 - The undo history survives the restart: after reopening, Ctrl+Z
   still steps back through the moves saved before quitting.
@@ -174,11 +177,13 @@ Where data lives
 Honest limits of this alpha
 ---------------------------
 
-- The glTF importer reads a strict subset: one static mesh with
+- The static M5 glTF importer reads a strict subset: one static mesh with
   positions, normals, and UVs, one material, triangles. Files with
   skins, animations, cameras, images, or scene graphs refuse with a
-  typed message naming what was refused. This is by design at this
-  stage.
+  typed message naming what was refused. This is by design for that
+  importer. A separate bounded R4-1b skin-asset pipeline also exists;
+  Play currently refuses skinned meshes for collision rather than
+  treating them as authored collision shapes.
 - The backup source-path alias defect is fixed and regression-covered.
   Still do not use the backup/restore tools on valuable data until the
   owner's release decision; the fix also requires exact-HEAD execution

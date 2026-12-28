@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ci-docs-gate.sh — the E1 docs gate (project review, 2026-11-29).
 #
-# Run three checks on the maintained documentation and its CI trigger.
+# Run five checks on the maintained documentation and its CI trigger.
 #
 #   1. Link check: every LOCAL Markdown link in the maintained entry
 #      documents resolves to a file in the tree (http(s)/mailto and
@@ -9,15 +9,19 @@
 #      fresh checkout can follow each active link), and a `#Lnnn`
 #      line-anchor fragment is verified against the target file's
 #      line count (nov29audit DOCS-17: a deep anchor past the file's
-#      end fails instead of silently resolving; heading-name anchors
-#      and the parser's other blind spots — fenced code, link
-#      titles, reference-style definitions — remain out of scope,
-#      disclosed).
-#   2. Crate inventory: the root README's crate list covers EXACTLY
+#      end fails instead of silently resolving). Semantic heading
+#      targets are checked separately below; fenced code, link
+#      titles, and reference-style definitions remain parser-limited.
+#   2. Semantic heading and line anchors: scripts/check-doc-anchors.py
+#      checks every Markdown file target, normalized heading target,
+#      and #Lnnn line target, with negative controls for missing files,
+#      missing headings, and past-EOF lines. This is a semantic check,
+#      not a claim to reproduce every GitHub renderer detail.
+#   3. Crate inventory: the root README's crate list covers EXACTLY
 #      the cargo-metadata workspace members — no omission (a crate
 #      silently missing from the contributor map) and no phantom (a
 #      removed crate still advertised).
-#   3. Pull-request trigger inventory: every ENTRY_DOCS path is
+#   4. Pull-request trigger inventory: every ENTRY_DOCS path is
 #      watched, and every other pull_request path must be on the
 #      reviewed NON_ENTRY_TRIGGER_PATHS allowlist. An unclassified path
 #      or glob (CONTRIBUTING.md, **/*.md, docs/**, a retired docs glob,
@@ -27,7 +31,7 @@
 #      filter still named retired paths, so a docs-only PR could
 #      arrive with no required checks. The push filter deliberately
 #      stays docs-free (the PR run validates the tree).
-#   4. Register drift check (2026-12-20, the owner's 2026-12-19 brief
+#   5. Register drift check (2026-12-20, the owner's 2026-12-19 brief
 #      item 6 ratifying the DRIFT-CHECK proposal): the marked
 #      current-truth claims in the entry documents are verified
 #      against the tree (the census figures against dep-census at
@@ -66,7 +70,8 @@ docs/engineering-excellence/DEVELOPMENT-PLAN.md docs/engineering-excellence/DRIF
 docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md docs/engineering-excellence/G01-COOK-BOUNDARY.md
 docs/engineering-excellence/PROGRAM-REGISTER.md docs/engineering-excellence/RULINGS.md
 docs/engineering-excellence/STREET-PLANNING.md
-docs/depelim-e6-brief.md"
+docs/depelim-e6-brief.md
+docs/engineering-excellence/EVIDENCE-RETENTION.md"
 # Reviewed NON-ENTRY pull_request triggers (code, build, and fixture
 # inputs). Every path outside ENTRY_DOCS must appear here or the
 # trigger check fails closed.
@@ -140,6 +145,14 @@ for doc in $ENTRY_DOCS; do
     note "$doc: local links resolve"
   fi
 done
+
+echo "semantic heading and line anchors (all Markdown files):"
+if ! python3 scripts/check-doc-anchors.py; then
+  failures=$((failures + 1))
+fi
+if ! python3 scripts/check-doc-anchors.py --self-test; then
+  failures=$((failures + 1))
+fi
 
 # The pull_request filter's doc paths, one per line, unquoted. YAML
 # permits both quote styles, so both are stripped (a single-quoted

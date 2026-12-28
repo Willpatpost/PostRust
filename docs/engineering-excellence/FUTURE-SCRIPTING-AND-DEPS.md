@@ -7,6 +7,8 @@ interpreter have landed. See the [dialect](../../crates/engine-wasm/DIALECT.md)
 and [program register](PROGRAM-REGISTER.md#live-lanes) for implementation
 status and the E-5 / DE-4 / E-6 order.
 
+> **Current status — 2026-12-28 (main `5e58d811`, PR #359).** E-5 completed at #266/`57fc375`; E-6 completed at #291/`40c77918` with the owner-signed pixel-identity verdict and naga removed from build, dev, and lock graphs. `bash scripts/dep-census.sh` re-measured **4/4/0/12/18** at current main on 2026-12-28. The original ladder, census snapshots, and migration narratives below are dated history unless a later completion record explicitly updates them. The E-6 completion record is at [the end of this document](#the-e-6-completion-record-2026-12-18--the-arc-closed-at-40c77918) and in [DECISIONS](DECISIONS.md#e-6-completion--the-hand-rolled-wgsl-shader-compiler-naga-deleted-2026-12-18-the-arc-e60e65-merged-40c77918-the-98th-landing).
+
 - [Dependency rulings](#dependency-rulings)
 - [Census baseline](#census-baseline)
 - [Vulkan migration](#vulkan-migration)
@@ -51,12 +53,13 @@ The ladder (owner-ratified: support all major languages):
    scripting milestone).
 
 The invariant across all rungs: **scripted gameplay replays bit-identically inside the
-deterministic spine**, so time-travel debugging and rollback cover user scripts — the
-feature no engine offers.
+deterministic spine**, so time-travel debugging and rollback can cover user scripts.
+This is a differentiating engineering goal, not a verified claim that no other engine
+offers it.
 
 ## Dependencies: eliminate ALL barring SDL3 (owner-ratified)
 
-Current direct external dependencies (six, verified at the manifests):
+Original D-EE-13 direct external dependencies (six at that baseline; all except the SDL3 carve have since been eliminated):
 
 | Crate | Where | Why | Elimination |
 |---|---|---|---|
@@ -77,9 +80,10 @@ each earns its own backend, retire SDL one platform at a time. Until then the ve
 static pin is not a registry dependency at runtime (pinned C snapshot, reviewed once).
 
 **End state:** engine-core, engine-persist, engine-animation, engine-renderer,
-engine-slice literally free of registry dependencies; the platform layer the one
-asterisk until its hand-rolled backlands land. "PostRust has no dependencies" becomes
-a true front-page sentence. **Extended 2026-12-07:** the build/dev graph joins the
+engine-slice are intended to be free of registry dependencies except for the
+explicit platform-layer carve. Any front-page dependency claim must retain the
+SDL3 and C-build-toolchain exceptions rather than say unqualified "no dependencies."
+**Extended 2026-12-07:** the build/dev graph joins the
 end state - `naga` eliminated by the hand-rolled WGSL shader compiler (DE-6
 reopened; strictly after E-5 + the DE-4 rig gate; WGSL-only with the four legacy
 GLSL shaders migrated first), `rhai` and `wasmi` never enter. The SDL3 carve is
@@ -90,10 +94,10 @@ the sole remaining registry surface. Ruling of record:
 
 Ruling: no physics dependency. The strategic reason beyond culture: **cross-platform
 bit-identical physics** (fixed-order arithmetic discipline; the fixed-point option
-fits the house "libm-free fixed-order" standing rule). Unity's PhysX is notoriously
-nondeterministic across platforms; every rollback-multiplayer game hand-rolls physics
-for exactly this reason. Own physics = wedge #4: replay-verified physics and rollback
-multiplayer out of the box.
+fits the house "libm-free fixed-order" standing rule). Determinism must be proven for
+the exact physics implementation and workload; middleware choices require evidence
+rather than generalized claims about PhysX or all rollback-multiplayer games. Own
+physics = wedge #4: replay-verified physics and rollback multiplayer out of the box.
 
 **Already in engine-core (the collision layer, zero deps):** two-level broad-phase
 grids (SIM-08: flat-in-K, occupied-only, fail-closed), narrow-phase
@@ -189,15 +193,14 @@ the GHSA/RUSTSEC/NVD databases):
 | wasm3 | interpreter, C | a years-long CVE tail of memory corruption; unmaintained |
 | wasm2c | C translation | CVE-2026-90648 full sandbox escape (the "table flip", 2026-09) |
 
-The reading: **interpreter severity is determined by implementation strategy,
-not by maturity.** The catastrophic escapes live in JIT code generation (a class
-a simple interpreter does not have); wasmi's own memory-safety failures live in
-`unsafe` optimization code (the custom linear memory, raw instruction-pointer
-arithmetic); the long tails are C. A house interpreter written in pure safe Rust
-- `unsafe_code = "deny"` is workspace law outside engine-renderer - **cannot
-have the use-after-free or the out-of-bounds write by construction**. The worst
-remaining outcomes are logic bugs (wrong semantics, denial-of-service), not
-sandbox escapes.
+The reading: **implementation strategy and audit history both affect risk.**
+JIT code generation and `unsafe` optimization code deserve particular scrutiny;
+wasmi's own memory-safety failures live in custom linear memory and raw
+instruction-pointer arithmetic, while C implementations carry a different
+memory-safety burden. A house interpreter written in pure safe Rust under
+`unsafe_code = "deny"` removes important memory-error classes in its safe code,
+but does not prove the absence of logic bugs, host-boundary flaws, denial of
+service, or every sandbox-escape class.
 
 The verification story (why this is the best-testable hand-roll on the board):
 
@@ -248,10 +251,12 @@ must be:
 Sizing: 4-8k lines of careful Rust (the Godot precedent: one compiler serves a
 whole engine; cost scales with language ambition, not engine size).
 
-**Byte-identity vs naga is impossible** - every `.spv`, every SPIR-V digest pin,
-every spv-in round-trip test moves, with measured rationale (the emitter is
-house-owned; this is the program's second deliberate determinism-pin move, the
-F04 trig arc being the first). "Valid SPIR-V" is not "renders identically": the
+**Original charter expectation (superseded by E6-4):** the arc initially expected
+every `.spv` and SPIR-V digest pin to move with measured rationale. E6-4 later
+proved the house emitter byte-identical to pinned naga 29.0.4 for the measured
+corpus, so the current contract is the recorded-digest oracle rather than the
+claim that byte identity is impossible. "Valid SPIR-V" is still not "renders
+identically": the
 closing owner-rig pixel-identity session across the corner routes on the
 physical GPU is mandatory (ruling 6). No precompiled-blob interim (ruling 5);
 the blob mechanism stays recorded in the DE-6 seed row as feasible-but-not-taken.
@@ -272,14 +277,14 @@ this section is the charter.
   platform count, and returns at console/mobile scale regardless of any
   decision. The carve.
 
-Calibration: Unreal, Unity, Godot, and Creation all hold zero-runtime-dependency
-cores at full engine scale by permanently internalizing ecosystem work (Epic
-staffs its shader compiler; Godot - the closest calibration point, a mid-sized
-team - owns both its Vulkan layer and its shading-language compiler). The
-posture scales; the bill scales with it. For this house the posture is MORE
-valuable at scale, not less: the determinism pillar (cross-platform
-byte-identity) is only cheap when every line of arithmetic is owned - the F04
-trig lane is the current small example (host libm is the enemy).
+Calibration: Unreal, Unity, Godot, and Creation illustrate different amounts of
+engine-owned technology; they are calibration examples, not proof of
+zero-runtime-dependency cores. Epic staffs its shader compiler, and Godot owns
+both its Vulkan layer and shading-language compiler. The ownership bill scales
+with ambition. For this house, deterministic arithmetic is most valuable when
+every line is owned and measured - the F04 trig lane is the current small
+example (host libm variance is the hazard, not a universal law about other
+engines).
 
 ### 6. The ownership bill (what the house accepts, permanently)
 
@@ -1679,3 +1684,30 @@ SHA-pinned tree the rig evidence compared; never rebased).
   findings (reported, not folded — the qualified tree governs); the
   post-qualification cleanup ledger (81 empty impls + stale comments)
   deferred to the owner's call.
+
+## The E-6 completion record (2026-12-18 — the arc closed at `40c77918`)
+
+**Status: COMPLETE.** PR #291 merged at `40c77918` as the 98th landing, officially deleting naga from the build graph, dev graph, and Cargo.lock. The owner’s signed physical pixel-identity verdict authorized the merge. Current main is now PR #359 at `5e58d811`; `bash scripts/dep-census.sh` re-measured **4/4/0/12/18** there on 2026-12-28.
+
+### Arc and qualification
+
+- **E6-0 (#280):** the four legacy GLSL scene/overlay pairs moved to WGSL; the authored corpus became 100% WGSL.
+- **E6-1 (#282):** the std-only `engine-wgslc` frontend landed for the measured corpus.
+- **E6-2 (#284):** the WGSL memory-layout calculator landed, with the Uniform-class remediation and byte-identical layout pins.
+- **E6-3 (#285):** the deterministic SPIR-V emitter landed with fixed ID allocation and instruction order.
+- **E6-4 (#290, `f30aeea0`):** the emitter was byte-identical to the pinned naga 29.0.4 output for the whole measured corpus; the build switched to `engine_wgslc::emit` and the recorded-digest oracle became the permanent contract.
+- **E6-5 (#291, `40c77918`):** naga and its 32-name oracle chain left build, dev, and lock graphs. The census moved from 4/4/0/12/50 to **4/4/0/12/18**.
+
+The physical gate used four frozen, porcelain-clean trees: reference `8f4cb3d944a6cd26a7c97f102a08a02003b899e8`, candidate `5918a366e14d1af507c3683b963bd7d40484c097`, pre-port `eda8bb1d8a20a09feffdaef62ea62b9e20f1a2fa`, and post-port `9df501ac106d3174d234c812301b6f5ce1957701`. On the owner’s RTX 5070 Ti (driver 621.47, Vulkan 1.4.357), L-A through L-D passed: all 20 module digests matched, capture digests were equal, behavior/rain/ripple digests and the Vulkan allocation census matched, and validation was 0/0 on every leg. Lavapipe was not the arbiter.
+
+> **E65 PIXEL-IDENTITY VERDICT: PASS** — reference `8f4cb3d9` vs candidate `5918a366`; L-A..L-D green; all capture digests equal; validation 0/0 on every leg — signed off Willpatpost (owner), 2026-12-18T16:56:43-05:00.
+
+The decision package’s outer SHA-256 is `5a9d9bfb5c37875d1a606ed11b1896e0cb1c13e2b79f5d245134a5a877343ade`; the executor’s inner evidence zip is preserved byte-for-byte at SHA-256 `daaa1298750014ce2f4a616922b9673b86895395ba6333ecaae4019cc5caf725`.
+
+### Named residual and follow-on law
+
+The unused legacy overlay vert/frag GLSL pair initially remained an explicit open coverage item because the rig session did not draw it. That item **closed on 2026-12-20**: the focused `legacy_overlay_draws` test passed on both physical adapters at main `5a89be96` (`rtx/legacy exit=0` and `amd/legacy exit=0`). Production text remains on the atlas; the signed E65 scope was not expanded.
+
+New WGSL syntax in future renderer features needs compiler tests first. The corpus is the living spec, and every emitted-module digest pin moves only from a measured actual on a reviewed lane; a pin adjustment is never the fix for a divergence.
+
+The authoritative public records are [RULINGS](RULINGS.md#2026-12-18--e65-the-owners-pixel-identity-verdict-signed-pass--pr-291-approved-naga-officially-deleted) and [DECISIONS](DECISIONS.md#e-6-completion--the-hand-rolled-wgsl-shader-compiler-naga-deleted-2026-12-18-the-arc-e60e65-merged-40c77918-the-98th-landing). The original pod-local evidence package is not present in the reset workspace; its custody and retrieval status is recorded in [EVIDENCE-RETENTION](EVIDENCE-RETENTION.md).

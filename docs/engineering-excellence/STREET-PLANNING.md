@@ -19,6 +19,8 @@ result — see §8. The byte-label correction this update carries: the
 the cooked artifact form; the PRCOOK02 files for the same eight assets
 measure 98,380 B of artifacts plus 2,433 B of manifests (§3.1, measured).
 
+> **Current-status reconciliation — 2026-12-28:** PRCOOK02 is the experimental format (PRCOOK01 is historical), and #332 made `PerMaterialSamplers` the ordinary attach path. The B4 “explicit B only / no default flip” and PRCOOK01-ratification statements below are dated history. Later D6 street-product, residency, and product-integration records govern those newer surfaces; public format compatibility, continuous streaming, and hardware budgets remain separate gates.
+
 - The charter: the handoff-21814363 ANALYSIS.md PART 2 E5 lane (the owner's
   item 6: "planning + a generated one-shop fixture ONLY; the corner frozen as
   the reference scene"; the 40 m production scene, purchases, codecs, final
@@ -174,7 +176,7 @@ class: measure before adopting (the G01 §8.3 law, unchanged).
    ruling's law: descriptor counts alone cannot establish cost parity).
 2. **The cook path's dependencies resolved first**: the street's streaming
    contract rides the cooked-artifact manifest (per-asset digests + the
-   residency budget = the eviction/reload contract, G01 §2) — PRCOOK01's
+   residency budget = the eviction/reload contract, G01 §2) — PRCOOK02's
    ratification (E2's hardening package, owner-gated) and the sampler-policy
    direction (E3, B) are the street's prerequisites, not its parts.
 3. **Streaming before scale** (the G01 §8.4 ladder, carried forward): drive
@@ -213,7 +215,7 @@ class: measure before adopting (the G01 §8.3 law, unchanged).
 - Any codec (RGBA8 stays; the G01 law), any new dependency.
 - Final hardware, performance budgets, every enforced residency/streaming
   threshold.
-- PRCOOK01's ratification and the sampler default promotion (E2/E3's owner
+- PRCOOK02's ratification and any further sampler-policy change (E2/E3's owner
   gates, the street's prerequisites).
 
 ## 8. The five-shop street demo (B4, DELIVERED 2026-12-19 — test-only)

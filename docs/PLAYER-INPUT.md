@@ -1,7 +1,7 @@
 # Player controls
 
-The four interactive player demos — `--player`, `--playable`, `--combat`
-(`--encounter`) — accept two environment variables at startup. Defaults match
+The four interactive player demos — `--player`, `--playable`, `--combat`, and
+`--encounter` — accept two environment variables at startup. Defaults match
 the on-screen and console controls for an unconfigured demo; each demo prints
 its resolved bindings at startup.
 

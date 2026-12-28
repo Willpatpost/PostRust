@@ -1,5 +1,7 @@
 # PostRust
 
+> **Current baseline — 2026-12-28:** main is PR **#359** at `5e58d811dcb99f08fedda78cf0ad98317afde77c` (tree `494295b886722edbb14b32c16cde8f58e76d308d`). E-6 completed at #291/`40c77918`; `bash scripts/dep-census.sh` re-measured **4/4/0/12/18** at this HEAD on 2026-12-28. See [engine readiness](docs/engineering-excellence/ENGINE-READINESS.md#current-status--pr-359-2026-12-28) for the scoped verification record.
+
 [Engine readiness and measured limits](docs/engineering-excellence/ENGINE-READINESS.md) covers project physics, F8 shadows and the headless route query.
 
 A deterministic game engine in Rust, built around one idea:

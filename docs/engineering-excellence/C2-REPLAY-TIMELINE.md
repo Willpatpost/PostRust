@@ -13,8 +13,8 @@
 > that precedes it. The rest of this document is the frozen design
 > record the implementation stands on.
 
-**Status: DESIGN + DISPOSABLE PROTOTYPE — no live UI work, no production
-surface.** This document delivers the owner's 2026-12-19 overnight handoff
+**Original status (frozen design): DESIGN + DISPOSABLE PROTOTYPE — no live UI work, no production
+surface at the proposal tree.** This document delivers the owner's 2026-12-19 overnight handoff
 §4's second Replay row: "design a read-only timeline over the same seek and
 divergence results exposed to agents; a focused interaction mockup or
 disposable prototype; keyboard controls, current/requested tick, checkpoint

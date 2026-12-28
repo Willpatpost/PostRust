@@ -29,7 +29,7 @@ content identity `0d37828e…7ff3c` is a frozen pin), the reopen
 round-trip, the missing-asset refusal through the generated
 project, and the location binding.
 
-## The sample project (generated at assembly — the m5d stop-and-record resolved)
+## The optional fixed-path sample-project generator (the m5d stop-and-record resolved)
 
 The sample PROJECT directory — born through `Project::create`, the
 mesh placed through the landed import/place flow, saved — is
