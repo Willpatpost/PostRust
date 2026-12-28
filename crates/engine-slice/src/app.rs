@@ -72,7 +72,8 @@ pub use scene::{
     referenced_assets_root,
 };
 pub use scene::{
-    AssetKind, AssetRef, DocumentDecodeLimits, SceneDefinition, SceneDocument, SceneObject,
+    AssetKind, AssetRef, DocumentDecodeLimits, PlayGeometry, SceneDefinition, SceneDocument,
+    SceneObject,
 };
 #[cfg(feature = "presentation")]
 mod edit;

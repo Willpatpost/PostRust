@@ -92,6 +92,7 @@ fn checked_matches_legacy_for_supported_hierarchy_and_stop() {
         .set_object_definition(mesh, Some(definition))
         .unwrap();
 
+    assert!(refusal(service.derive_saved_play_for_object(mesh)).contains("StaticMesh"));
     let mut legacy = service.derive_saved_play_instance();
     let mut checked = service.derive_saved_play_instance_checked().unwrap();
     assert_eq!(
@@ -217,6 +218,55 @@ fn mesh_roles_refuse_without_mutating_authored_bytes() {
     assert!(error.contains("StaticMesh"), "{error}");
     assert!(error.contains(&direct_id.to_string()), "{error}");
     assert_eq!(direct.document().encode(), direct_before);
+    // A mesh may be first in the document. Select a real box by ID,
+    // using its composed pose while leaving the visual parent out of physics.
+    direct.move_object(direct_id, [2.0, 0.0, 0.0]).unwrap();
+    let child = direct.create_object("Child".to_owned(), [0.0; 3]).unwrap();
+    direct.set_object_parent(child, Some(direct_id)).unwrap();
+    direct.move_object(child, [-0.5, 0.0, 0.0]).unwrap();
+    let saved = direct.document().encode();
+    direct.close().unwrap();
+    let query = |verb: &str, args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_engine-slice"))
+            .args(["--app", verb])
+            .arg(root.join("direct"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let listed = query("objects", &[]);
+    assert!(listed.status.success());
+    let rows = String::from_utf8(listed.stdout).unwrap();
+    assert!(rows.contains(r#""geometry":"static_mesh""#));
+    assert!(rows.contains(r#""name":"Child","parent":1,"translation":[-0.5,0,0]"#));
+    let default = query("route", &["1.5", "0"]);
+    assert!(!default.status.success() && default.stdout.is_empty());
+    assert!(
+        String::from_utf8(default.stderr)
+            .unwrap()
+            .contains("StaticMesh")
+    );
+    let chosen = query("route", &["1.5", "0", &child.to_string()]);
+    assert!(chosen.status.success());
+    assert_eq!(
+        String::from_utf8(chosen.stdout).unwrap().trim(),
+        r#"{"reachable":false,"reason":"goal_blocked"}"#
+    );
+    let direct = ProjectService::open(&root.join("direct")).unwrap();
+    assert!(refusal(direct.derive_saved_play_instance_checked()).contains("StaticMesh"));
+    let selected = direct.derive_saved_play_for_object(child).unwrap();
+    assert_eq!(selected.crate_translation(), [1.5, 0.0, 0.0]);
+    assert_eq!(
+        selected.collision_world().colliders().last(),
+        Some(&unit_at([1.5, 0.0, 0.0]))
+    );
+    assert!(
+        !selected
+            .collision_world()
+            .colliders()
+            .contains(&unit_at([2.0, 0.0, 0.0]))
+    );
+    assert_eq!(direct.document().encode(), saved);
     direct.close().unwrap();
 
     let mut skinned = ProjectService::create(&root.join("skinned")).unwrap();

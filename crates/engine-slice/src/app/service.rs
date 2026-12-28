@@ -949,10 +949,13 @@ impl ProjectService {
         &self,
         working_translation: [f32; 3],
     ) -> ServiceResult<PlaySession> {
-        let first = self.first_play_object()?;
+        self.derive_play_at(self.first_play_object()?.id, working_translation)
+    }
+
+    fn derive_play_at(&self, held: u64, position: [f32; 3]) -> ServiceResult<PlaySession> {
         self.derive_scene_play_checked(
-            first.id,
-            working_translation,
+            held,
+            position,
             |id| scene::composed_world_translation(self.objects(), id),
             |id| {
                 self.object_with(id)
@@ -963,15 +966,23 @@ impl ProjectService {
 
     /// Checked saved-project derivation over durable world coordinates.
     pub fn derive_saved_play_instance_checked(&self) -> ServiceResult<PlaySession> {
-        let first = self.first_play_object()?;
+        self.derive_saved_play_for_object(self.first_play_object()?.id)
+    }
+
+    /// Use the selected object's composed position and the same scene-wide
+    /// admission rules as editor Play. Selection never changes the document.
+    pub fn derive_saved_play_for_object(&self, held: u64) -> ServiceResult<PlaySession> {
         let position =
-            scene::composed_world_translation(self.objects(), first.id).ok_or_else(|| {
-                ServiceError::Refusal(format!(
-                    "the scene cannot compose a Play position for object {}",
-                    first.id
-                ))
+            scene::composed_world_translation(self.objects(), held).ok_or_else(|| {
+                if self.object_with(held).is_none() {
+                    ServiceError::Refusal(format!("the scene has no object with ID {held}"))
+                } else {
+                    ServiceError::Refusal(format!(
+                        "the scene cannot compose a Play position for object {held}"
+                    ))
+                }
             })?;
-        self.derive_play_instance_checked(position)
+        self.derive_play_at(held, position)
     }
 }
 

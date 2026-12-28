@@ -269,6 +269,8 @@ fn app_refuses_flag_shaped_roots_instead_of_naming_projects_after_them() {
     // The move arm takes a root too: the same refusal, ahead of the
     // id and coordinate parsing (the root is the first value take).
     let root = fresh_dir("app-flag-shaped-move");
+    let misplaced = run_binary_in(&root, &["junk", "add-box", "room", "--app", "0", "0", "0"]);
+    assert_refusal(&misplaced, "--app must precede");
     let output = run_binary_in(
         &root,
         &["--app", "move", "--no-overlay", "1", "0", "0", "0"],
@@ -790,6 +792,59 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
         assert_refusal(&unknown, "no object with ID 9");
         let nonfinite = run_binary(&["--app", "move", two_path, "1", "NaN", "0", "0"]);
         assert_refusal(&nonfinite, "finite translation coordinate");
+
+        let list = || run_binary(&["--app", "objects", two_path]);
+        let before = list();
+        assert!(before.status.success());
+        for (name, x, reason) in [
+            ("  ", "0", "scene edit is invalid"),
+            ("--unknown", "0", "requires a value"),
+            ("Invalid", "inf", "finite translation coordinate"),
+        ] {
+            let rejected = run_binary(&["--app", "add-box", two_path, name, x, "0", "0"]);
+            assert_refusal(&rejected, reason);
+            assert!(rejected.stdout.is_empty());
+        }
+        for (id, reason) in [("no", "whole number"), ("3", "no object with ID 3")] {
+            let invalid = run_binary(&["--app", "route", two_path, "0", "0", id]);
+            assert_refusal(&invalid, reason);
+            assert!(invalid.stdout.is_empty());
+        }
+        assert_eq!(list().stdout, before.stdout);
+        let added = run_binary(&["--app", "add-box", two_path, "Entrance", "0", "0", "2.5"]);
+        assert!(added.status.success());
+        let record = String::from_utf8(added.stdout).unwrap();
+        assert!(record.starts_with(r#"{"id":3,"name":"Entrance","#));
+        let listing = String::from_utf8(list().stdout).unwrap();
+        assert!(listing.ends_with(&format!("{}]\n", record.trim())));
+        // As an independent obstacle this blocks spawn. As the moving
+        // body it takes the existing first-step depenetration path.
+        let refused = run_binary(&["--app", "route", two_path, "0", "-2.5"]);
+        assert_refusal(&refused, "spawn is blocked by object 3");
+        let selected = run_binary(&["--app", "route", two_path, "0", "-2.5", "3"]);
+        assert!(selected.status.success());
+        assert_eq!(
+            String::from_utf8(selected.stdout).unwrap().trim(),
+            r#"{"reachable":false,"reason":"start_blocked"}"#
+        );
+        assert_eq!(list().stdout, listing.as_bytes());
+        let mut service = engine_slice::app::ProjectService::open(&two).unwrap();
+        for id in [1, second, 3] {
+            service.remove_object(id).unwrap();
+        }
+        service.close().unwrap();
+        let empty = run_binary(&["--app", "open", two_path]);
+        assert!(empty.status.success());
+        let summary = String::from_utf8(empty.stdout).unwrap();
+        assert!(summary.ends_with("empty scene\n") && !summary.contains("object 1"));
+        assert_eq!(list().stdout, b"[]\n");
+        let restored = run_binary(&["--app", "add-box", two_path, "New", "0", "0", "0"]);
+        assert!(restored.status.success());
+        assert!(
+            String::from_utf8(restored.stdout)
+                .unwrap()
+                .starts_with(r#"{"id":4,"#)
+        );
         let _ = std::fs::remove_dir_all(&two);
     }
     let reopened = run_binary(&["--app", "open", path]);

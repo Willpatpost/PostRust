@@ -69,6 +69,23 @@ def exercise(binary, root):
     require(json.loads(run("--app", "route", room, "0", "0")) == blocked,
             "route refusal did not preserve a recoverable project")
 
+    # Exercise the public JSON contract across processes, including a name
+    # that cannot be emitted as a Rust debug string or interpolated verbatim.
+    name = 'Café "east"\\stand\t\n\x01'
+    starter = {"id": 1, "name": "Crate", "parent": None, "translation": [0, 0, 0],
+               "rotation": [0, 0, 0], "scale": [1, 1, 1], "geometry": "box"}
+    added = json.loads(run("--app", "add-box", room, name, "2", "0", "0"))
+    require(added == dict(starter, id=2, name=name, translation=[2, 0, 0]), added)
+    listing = run("--app", "objects", room)
+    require(json.loads(listing) == [starter, added], listing)
+    selected = run("--app", "route", room, "0", "-2.5", "2")
+    require(selected == run("--app", "route", room, "0", "-2.5"), selected)
+    require(json.loads(run("--app", "route", room, "2", "0", "2")) == blocked, selected)
+    missing = run("--app", "route", room, "0", "0", "3", expected=1)
+    require("no object with ID 3" in missing and '"reachable"' not in missing, missing)
+    require(run("--app", "objects", room) == listing, "inspection changed the scene")
+    print("objects", listing.strip())
+
     report = root / "Replay check"
     run("--replay-record", report)
     for targets, expected in [(("210", "1", "91", "45", "91"), 0),

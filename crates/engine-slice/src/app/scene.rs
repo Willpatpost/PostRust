@@ -627,6 +627,35 @@ pub(in crate::app) enum PlayCollisionRole {
     VisualOnly,
 }
 
+/// Geometry relevant to Play before selection and transform validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayGeometry {
+    Box,
+    StaticMesh,
+    SkinnedMesh,
+}
+
+impl SceneObject {
+    /// Include inherited assets. A skin overrides any static mesh, while
+    /// textures alone leave a box eligible for selection.
+    pub fn play_geometry(&self, document: &SceneDocument) -> PlayGeometry {
+        let shared = self.definition.and_then(|id| document.definition_with(id));
+        let mut geometry = PlayGeometry::Box;
+        for asset in self
+            .assets
+            .iter()
+            .chain(shared.into_iter().flat_map(|row| &row.assets))
+        {
+            match asset.kind {
+                AssetKind::SkinnedMesh => return PlayGeometry::SkinnedMesh,
+                AssetKind::StaticMesh => geometry = PlayGeometry::StaticMesh,
+                AssetKind::CookedTexture => {}
+            }
+        }
+        geometry
+    }
+}
+
 /// Classify one object using the current format's explicit asset identities.
 /// Static meshes remain visual-only unless selected, which is refused rather
 /// than silently turning artwork into the dynamic crate. Skinned meshes have
@@ -637,41 +666,18 @@ pub(in crate::app) fn play_collision_role(
     object: &SceneObject,
     held: u64,
 ) -> Result<PlayCollisionRole, String> {
-    let shared = object
-        .definition
-        .and_then(|id| document.definition_with(id));
-    let mut static_mesh = false;
-    let mut skinned_mesh = false;
-    for asset in object
-        .assets
-        .iter()
-        .chain(shared.into_iter().flat_map(|definition| &definition.assets))
-    {
-        match asset.kind {
-            AssetKind::StaticMesh => static_mesh = true,
-            AssetKind::SkinnedMesh => skinned_mesh = true,
-            AssetKind::CookedTexture => {}
-        }
-    }
-    if skinned_mesh {
-        return Err(format!(
+    match object.play_geometry(document) {
+        PlayGeometry::SkinnedMesh => Err(format!(
             "object {} ({}) uses SkinnedMesh, which has no authored collision shape; detach it from the Play scene",
             object.id, object.name
-        ));
-    }
-    if object.id == held {
-        if static_mesh {
-            return Err(format!(
-                "object {} ({}) is a StaticMesh with no authored collision shape; select an assetless box object before Play",
-                object.id, object.name
-            ));
-        }
-        return Ok(PlayCollisionRole::DynamicBox);
-    }
-    if static_mesh {
-        Ok(PlayCollisionRole::VisualOnly)
-    } else {
-        Ok(PlayCollisionRole::StaticBox)
+        )),
+        PlayGeometry::StaticMesh if object.id == held => Err(format!(
+            "object {} ({}) is a StaticMesh with no authored collision shape; select an assetless box object before Play",
+            object.id, object.name
+        )),
+        PlayGeometry::StaticMesh => Ok(PlayCollisionRole::VisualOnly),
+        PlayGeometry::Box if object.id == held => Ok(PlayCollisionRole::DynamicBox),
+        PlayGeometry::Box => Ok(PlayCollisionRole::StaticBox),
     }
 }
 
