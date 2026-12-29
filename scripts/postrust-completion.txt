@@ -44,7 +44,7 @@ mode --window --dummy --frames
 mode --workflow-strip
 arg --abort-after-tick word
 arg --action-at word
-arg --app word new open objects add-box move bind-sign active-sign route
+arg --app word new open objects add-box move bind-sign active-sign route import-pusher collider pusher-record pusher-verify
 arg --benchmark-perf-sweep word
 arg --budget word
 arg --cadence word irregular

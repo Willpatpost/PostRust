@@ -72,10 +72,15 @@ pub(super) fn parse(args: &[String]) -> Result<Command, String> {
             source: source.into(),
         },
         ("collider", [id]) => Action::Collider { id: parse_u64("object ID", id)? },
-        ("pusher-record" | "pusher-verify", [id, report]) => Action::PusherReplay {
+        ("pusher-record", [id, report]) => Action::PusherReplay {
             id: parse_u64("crate ID", id)?,
             report: report.into(),
-            verify: verb == "pusher-verify",
+            verify: false,
+        },
+        ("pusher-verify", [id, report]) => Action::PusherReplay {
+            id: parse_u64("crate ID", id)?,
+            report: report.into(),
+            verify: true,
         },
         ("new", []) => Action::New,
         ("open", []) => Action::Open,
