@@ -1,3 +1,6 @@
+//! The separate [`import_pusher`] path reads one animated compatibility rig.
+//! [`import`] retains the static contract below.
+//!
 //! The M5 glTF SUBSET importer (the M4M5 chain directive §1c — LAW:
 //! the repo-root AGENTS.md dependency pillar, priority 10 + tie-break
 //! 5): a pure, headless-callable reader that turns glTF 2.0 bytes
@@ -200,7 +203,9 @@ mod json;
 mod mapping;
 mod material;
 mod mesh;
+mod skin;
 mod subset;
+pub use skin::import_pusher;
 
 #[cfg(test)]
 mod tests;

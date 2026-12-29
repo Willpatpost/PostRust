@@ -3481,11 +3481,12 @@ jobs:
           # shard 2227/0/11/49 unchanged. Windows and macOS remain UNMEASURED;
           # shared g2 candidate pins are not Windows actuals.
           # (final-ci-pins, 2026-12-24 EST) MEASURED post-listing g1+doc 1326/80/72 on locked Linux and hosted Ubuntu/macOS; Windows measured 1318/80/72. Every new target passes on every OS and every occurrence count matches its echo.
-          expected=1326
+          # One new platform-independent Pusher import test (28 glTF tests on macOS).
+          expected=1327
           # (wave-1b/bc11, historical) Windows previously ran 4 fewer and macOS previously rode the base pin at that tree.
           # (final-ci-pins, 2026-12-24 EST) Hosted run 51726487716 measured Ubuntu job 159905241608 and macOS job 159905242115 at 1326/80/72, so the shared base is directly measured on both. Windows job 159905242343 measured 1318/80/72; its 8-pass delta from the shared base is measured, not the older census inference. All three platforms measured 72 result occurrences. The Linux selftest sum keys on the base.
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1318 ;;  # Measured Windows g1 including the three new targets, hosted run 51726487716.
+            MINGW*|MSYS*|CYGWIN*) expected=1319 ;;  # Same eight-test platform delta, pending hosted confirmation.
           esac
           # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
           # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.
