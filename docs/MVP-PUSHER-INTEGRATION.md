@@ -1,8 +1,9 @@
 # MVP pusher integration and M1 baseline
 
-> **Status: ACTIVE PLAN / ORCHESTRATOR HANDOFF.** This document records the
-> implementation sequence and evidence requirements. It is not a claim that the
-> MVP or the integrated game slice is complete.
+> **Status: ACTIVE PLAN / POST-BASELINE EVIDENCE ADDENDUM.** Sections 1–7 record
+> the original implementation sequence and evidence requirements. Section 8 records
+> later measured evidence and a proposed dispatch refinement. Neither this document
+> nor its addendum claims that the MVP or integrated game slice is complete.
 
 ## 1. Baseline and authority
 
@@ -10,10 +11,11 @@
 - **Baseline commit:** `0c7e6c72ac710c649bb766569095e48bc15e4556`.
 - **Baseline tree:** `3f6eca58553ce08f0dcc525ecb95a1d8c948b797`.
 - **Baseline authority:** `origin/main` at the time the branch was created.
-- **Implementation authority:** the owner will dispatch an orchestrator. Every
-  implementer, reviewer, and debugger must read [the engineering law](../AGENTS.md)
-  and this plan before changing files.
+- **Implementation authority:** the owner dispatched a replacement orchestrator on
+  2026-12-29. Every implementer, reviewer, and debugger must read
+  [the engineering law](../AGENTS.md) and this plan before changing files.
 - **Plan date:** 2026-12-28, Eastern Standard Time.
+- **Evidence addendum:** 2026-12-29, Eastern Standard Time; see section 8.
 
 The branch was created after the older non-baseline worktrees were removed. The
 old checkout's local refs were preserved in `/tmp/opencode/pre-mvp-cleanup.bundle`
@@ -365,3 +367,159 @@ Return the complete evidence directory, especially:
 Do not summarize away failures or ignored device legs. The orchestrator must be
 able to distinguish measured facts, owner observations, assumptions, and work
 that remains unverified.
+
+## 8. Post-baseline evidence and dispatch addendum — 2026-12-29
+
+> **Status: EVIDENCE CURRENT THROUGH THE RECOVERY ARCHIVE; FINAL RECOVERY RESULTS
+> PENDING.** This section adds evidence received after the original plan commit. It
+> does not rewrite the baseline results above, mark the MVP complete, or ratify the
+> proposed parallel implementation lane in §8.5.
+
+### 8.1 Starting repository and orchestration state
+
+The following read-only checks ran at 2026-12-29T13:20:27-05:00 and exited 0:
+
+| Check | Recorded result |
+| --- | --- |
+| `git status --short --branch --untracked-files=all` | Clean `mvp/pusher-integration`, one commit ahead of `origin/main` |
+| `git rev-parse HEAD` | `2980285e5eb95900917416daea581c05e63cc63e` |
+| `git rev-parse 'HEAD^{tree}'` | `0277c8784ac0df2aa2caf794a53ec6fe8c91f02d` |
+| `git rev-parse origin/main` and `git ls-remote origin refs/heads/main` | Both `0c7e6c72ac710c649bb766569095e48bc15e4556` |
+| `git worktree list --porcelain` | Sole worktree `/home/coder/PostRust-mvp-pusher-integration` |
+| `git log --oneline --decorate --graph -15` and `git merge-base --is-ancestor 5c2c72bd06acc08524753934501f97439f30d33c HEAD` | Current history includes PR #360 documentation repair, PR #361 coverage/bloom, and PR #362 Marquee street |
+
+At the same review point, `opencode api get /api/session/active` exited 0 and showed
+only replacement orchestrator `ses_d3cf93206ffeISnoE3SCpgmycw` running. Prior session
+`ses_d44c69057ffeiEZKJDVarWqGaR` was idle with outcome `succeeded`; neither transcript
+was authorized for deletion. `tools.automation.list` returned an empty list at
+2026-12-29T18:20:27.292Z.
+
+The branch contained the original plan only: no real glTF skin/clip importer,
+collider integration, or pusher walking-skeleton implementation had landed. This
+addendum is a documentation-only change.
+
+### 8.2 Evidence identity and custody
+
+All measurements in §§8.3–8.4 describe baseline commit
+`0c7e6c72ac710c649bb766569095e48bc15e4556`, tree
+`3f6eca58553ce08f0dcc525ecb95a1d8c948b797`, not this documentation addendum.
+The owner-supplied raw archives remain outside the repository. Their identities were
+rechecked with `sha256sum /tmp/opencode/uploads/*/*.tar.gz` (exit 0):
+
+| Evidence | Archive SHA-256 | Workspace inspection point |
+| --- | --- | --- |
+| `postrust-m1-graphics-fixed-20261228-203259.tar.gz` | `dea299da00fccf410e0f839d819614f3399dd9bf03913bc27ef98bec4d7e7616` | `/tmp/opencode/m1-graphics-fixed-review/SUMMARY.md` |
+| `postrust-m1-full-20261228-204749.tar.gz` | `bfa597f28152a762b48d448af75b91d062857335a042bbe451ac7b2b33c37895` | `/tmp/opencode/m1-full-review/commands.log` and capture diffs |
+| `postrust-m1-recovery-20261228-210343.tar.gz` | `355373e6fb6e609a0a746a874b5032d3c2b8bc5976c95249169777b892d89976` | `/tmp/opencode/m1-recovery-review/` |
+
+These hashes bind the summaries below to the supplied archives; they do not turn the
+summary into a substitute for the raw logs, captures, and resource samples.
+
+### 8.3 Later measured evidence
+
+#### Graphical smoke
+
+The initial `NoLoader` failure and the copied manifest's invalid relative library path
+were resolved with an executable-adjacent bundle and `./libMoltenVK.dylib`. The fixed
+archive records `GRAPHICS_FAILURES=0`, 11 zero command exits,
+`RAIN_CHECK wet return identical`, and 14 validated 1280×720 PPM captures.
+
+| Drawable | Leg | GPU p50 / p99 ms | Interval p50 / p99 ms |
+| --- | --- | ---: | ---: |
+| 1280×720 | Dry | 1.3361 / 1.5790 | 16.6478 / 17.7915 |
+| 1280×720 | Wet | 1.6311 / 1.8614 | 16.6535 / 17.6515 |
+| 3840×2160 | Dry | 4.3144 / 12.0096 | 16.6688 / 17.7707 |
+| 3840×2160 | Wet | 8.2165 / 12.6562 | 16.6633 / 17.7253 |
+
+The 4K process reported maximum RSS `199,720,960` bytes and a distinct peak memory
+footprint of `615,941,128` bytes; those metrics are not additive. The fixed scene has
+approximately 70,734 triangles and 11 authored draws. Median cadence approaches 60 Hz,
+but every interval p99 exceeds 16.67 ms. These short runs do not establish strict
+60 fps, 120 Hz, sustained performance, native-panel performance, or AAA workload
+performance. Older M1 records must not be compared with these numbers without matched
+conditions.
+
+#### Comparisons, audio, device legs, and soak
+
+| Evidence | Measured result | Interpretation limit |
+| --- | --- | --- |
+| Flat versus culled | `DIFF_EXIT=1`; 10 captures differ | Correctness divergence remains open |
+| Culled embedded versus culled reopened | `DIFF_EXIT=0`; empty diff | Byte identity for this tested comparison only |
+| Physical audio | Core Audio opened MacBook Air Speakers; 477 callbacks, 0 write rejections, 0 dropped triggers | A 600-frame smoke pass, not complete PCM/device-loss qualification; the same run reported 0/0 validation warnings/errors |
+| Continuous 720p soak | 1,800.881 seconds; one process; return code 0; `completed: true` | Completed, but not a controlled powered thermal run |
+| Repeated 4K | 1,800.479 seconds; 104 complete benchmarks plus final intentional cancellation | The old controller incorrectly recorded final exit 2 as failure and `completed: false`; completed benchmarks did not fail, but the controller result is not a pass |
+| Resource conditions | Battery power, 47% → 37%; 13,120 additional swapouts; 122,735 additional compressor-stored pages | Memory pressure and power conditions confound thermal and performance conclusions |
+| Ignored device legs | Skin color failed with `No available video device`; its paired shadow test then reported secondary `PoisonError`; the opt-in Night Market run recorded 3 passed and 2 failed | No ignored device leg is claimed as passing. The repository documents one-test-per-process for macOS SDL integration tests, but its applicability to these `engine-slice` legs is unverified |
+| Native panel and power | `NATIVE_2560x1600_BLOCKED`; `POWERMETRICS_UNAVAILABLE` | Both qualification items remain open |
+
+The recovery controller's expected and actual SHA-256 both equaled
+`87ea9d2f8f462e07a9e95b80dac8717e7ce4873c93f352f97f248add4b4801e7`, and its
+`python3 -m py_compile` check exited 0. This verifies the controller file, not the
+engine's correctness or thermal behavior.
+
+The prior session's final message at 2026-12-29T13:08:23-05:00 supplied a newer
+recovery block using one test per process and timeout-aware soak handling. No result
+archive for that block has been returned. Its device-test and repeated-4K results are
+therefore **pending**, and the earlier failed attempts remain preserved as failures.
+
+### 8.4 Qualification matrix after the new evidence
+
+| Item | Current status |
+| --- | --- |
+| Baseline CPU/build/targeted tests | Green at the named baseline |
+| Fixed-scene graphical smoke | Green at the named baseline |
+| Strict 60 fps or 120 Hz | Not established |
+| Native 2560×1600 | Blocked pending the verified size option and physical run |
+| Flat-versus-culled correctness | Open; 10 differences |
+| Embedded-versus-reopened comparison | Passed for the supplied captures only |
+| Physical audio smoke | Passed for the supplied 600-frame run; broader audio MVP remains open |
+| Continuous soak | Completed for 1,800.881 seconds under uncontrolled battery/memory conditions |
+| Repeated 4K | Time budget ran with 104 complete benchmarks; controller classification is defective and controlled repetition remains open |
+| Sustained thermal/power qualification | Open; no usable `powermetrics` evidence and confounded resource conditions |
+| Ignored skin/Night Market device legs | Open; no passing qualification claimed |
+| Final per-process/timeout-aware recovery | Results pending |
+
+### 8.5 Proposed dispatch refinement — OWNER RATIFICATION REQUIRED
+
+The product roadmap in §§1–7 is unchanged. The following is a proposed orchestration
+refinement, not a claim that implementation has been dispatched:
+
+1. **Product track:** preserve §5 as the first product ticket. Start with contract
+   tests for real glTF skin/clip import, explicit collider authoring, and one animated
+   pusher through editor placement, Play, rendering, save/reopen, deterministic
+   replay, and one audio cue. Add no dependency.
+2. **Proposed parallel M1 tooling/correctness track:** where explicit file ownership
+   permits, add the verified `--bench-rain-size <width> <height>` option, evaluate the
+   documented macOS SDL one-test-per-process pattern for these device legs, and
+   diagnose the 10 flat-versus-culled differences. Implement a device runner only if
+   the evidence supports that model. Correctness blocks performance and scaling claims.
+   This parallel lane requires owner ratification because §3 originally placed renderer
+   correctness after the walking skeleton.
+3. **Owner evidence sequence:** do not repeat the completed continuous soak, A/B
+   captures, or physical-audio demo. Run the proposed isolated per-process device tests
+   as a diagnostic first; do not treat them as qualification until the process model is
+   validated. Only if they pass, run any necessary repeated 4K leg on AC power with
+   background load controlled and `powermetrics` explicitly authorized. Native
+   2560×1600 waits for the verified size option.
+4. Convert the consolidated evidence into an owner-ratified acceptance matrix before
+   optimization. Then close renderer correctness, complete subsystem MVPs in dependency
+   order, and only afterward build the integrated vertical slice.
+5. Do not begin with open-world streaming, a new AAA renderer, or new dependencies.
+   This addendum does not authorize a direct `main` push, merge, branch/PR deletion,
+   or implementation dispatch. Its separate remote authority is limited to pushing the
+   documentation update on `mvp/pusher-integration`.
+
+### 8.6 Evidence-harness and control-plane corrections
+
+- Large inline zsh/Base64 blocks caused a helper `shift` bug, literal `\n` paste
+  corruption, and the soak timeout-classification bug. Subsequent harnesses must be
+  small, versioned, hash-verified, tested end-to-end, and split into independent
+  device-test and soak stages. Failed harness evidence must remain visible.
+- Every owner archive must promptly update one consolidated evidence matrix. Short
+  smoke runs, repeated soaks, controlled powered runs, and historical records must stay
+  distinct.
+- Generated volume is not progress evidence. Small independently reviewed increments
+  and explicit file ownership remain required.
+- CI watch item: the macOS T09 wall-clock assertion remains unchanged and can recur.
+  PR #362's original failure, diagnostic rerun, and post-merge green run are preserved
+  under `/tmp/opencode/postrust-pr362/`; no permanent de-flake change was made.
