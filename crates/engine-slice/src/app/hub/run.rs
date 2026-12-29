@@ -369,13 +369,29 @@ fn preview_bounds(program: &SceneProgram, world: &[SceneVertex]) -> SceneBounds 
 /// Both edit and play use the attached bounds expanded by the current
 /// dynamic world. The default dry frame stays identical until the author
 /// requests a preview.
-fn preview_lighting(frame: &mut FrameSubmission<'_>, program: &SceneProgram) {
+pub(super) fn preview_lighting(frame: &mut FrameSubmission<'_>, program: &SceneProgram) {
     let bounds = preview_bounds(program, frame.layers.world);
     if let Some(scene) = frame.scene.as_mut() {
         scene.shadows = Some(engine_renderer::ShadowFrame {
             bias: crate::corner_demo::demo_bias(),
             bounds,
         });
+    }
+}
+
+/// Audio receives edges after fixed stepping and never feeds the simulation.
+pub(super) fn advance_play(
+    play: &mut crate::app::play::PlaySession,
+    elapsed: Duration,
+    intent: engine_core::MoveIntent,
+    audio: Option<&mut engine_shell::Audio>,
+) {
+    let before = play.pusher.as_ref().map_or(0, |p| p.impacts);
+    play.frame(elapsed, intent);
+    if let (Some(actor), Some(device)) = (&play.pusher, audio) {
+        for _ in before..actor.impacts {
+            device.play(engine_shell::Cue::Impact);
+        }
     }
 }
 
@@ -558,13 +574,7 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 }
                 audio = Some(device);
             }
-            let before = play.pusher.as_ref().map_or(0, |p| p.impacts);
-            play.frame(split.sim_advance, mapped.intent);
-            if let (Some(actor), Some(device)) = (&play.pusher, &mut audio) {
-                for _ in before..actor.impacts {
-                    device.play(engine_shell::Cue::Impact);
-                }
-            }
+            advance_play(play, split.sim_advance, mapped.intent, audio.as_mut());
         }
         if snapshot.window_minimized || extent.0 == 0 || extent.1 == 0 {
             // Preserve pending visual updates through any number of minimized polls.

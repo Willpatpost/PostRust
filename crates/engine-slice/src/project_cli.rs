@@ -66,10 +66,17 @@ pub(super) fn parse(args: &[String]) -> Result<Command, String> {
     let verb = args[1].as_str();
     let root = value_after(&format!("--app {verb}"), args, 1)?;
     let action = match (verb, &args[3..]) {
-        #[cfg(feature="presentation")]
-        ("import-pusher",[id,source])=>Action::ImportPusher{id:parse_u64("object ID",id)?,source:source.into()},
-        ("collider",[id])=>Action::Collider{id:parse_u64("object ID",id)?},
-        ("pusher-record"|"pusher-verify",[id,report])=>Action::PusherReplay{id:parse_u64("crate ID",id)?,report:report.into(),verify:verb=="pusher-verify"},
+        #[cfg(feature = "presentation")]
+        ("import-pusher", [id, source]) => Action::ImportPusher {
+            id: parse_u64("object ID", id)?,
+            source: source.into(),
+        },
+        ("collider", [id]) => Action::Collider { id: parse_u64("object ID", id)? },
+        ("pusher-record" | "pusher-verify", [id, report]) => Action::PusherReplay {
+            id: parse_u64("crate ID", id)?,
+            report: report.into(),
+            verify: verb == "pusher-verify",
+        },
         ("new", []) => Action::New,
         ("open", []) => Action::Open,
         ("objects", []) => Action::Objects,
@@ -172,6 +179,13 @@ fn write_object(out: &mut String, project: &ProjectService, object: &SceneObject
         ("scale", object.scale),
     ] {
         write!(out, r#","{key}":[{x},{y},{z}]"#).unwrap();
+    }
+    if object
+        .assets
+        .iter()
+        .any(|asset| asset.kind == AssetKind::Collider)
+    {
+        out.push_str(r#","collider_assigned":true"#);
     }
     write!(out, r#","geometry":"{geometry}"}}"#).unwrap();
 }

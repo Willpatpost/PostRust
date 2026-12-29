@@ -6413,7 +6413,15 @@ pub(super) mod tests {
         assert!(hub.error.is_none(), "{:?}", hub.error);
         let state = editor_probe_state(&mut hub);
         assert!(state.service.derive_saved_play_for_object(1).is_err());
-        state.edit.restore([0., 0., 2.5]);
+        for (axis, value) in [(0, "0"), (2, "2.5")] {
+            assert!(matches!(
+                hub.project_press(Some(axis), None, None, false),
+                ProjectPress::BeginEntry
+            ));
+            hub.text(value);
+            hub.commit_inspector_entry();
+            assert!(hub.error.is_none(), "{:?}", hub.error);
+        }
         hub.apply(Action::Save);
         let KeyRoute::Action(assign) = hub.key_route(Keycode::G, false, false) else {
             panic!()
@@ -6450,6 +6458,16 @@ pub(super) mod tests {
         actor.pose(55, &mut scratch, &mut expected).unwrap();
         assert_ne!(ready, expected);
         let scripted = state.service.pusher_replay(1).unwrap();
+        // Every host must produce this same canonical document and
+        // 150-tick trace, including the submitted pose palette.
+        assert_eq!(
+            hash_object(&saved).to_string(),
+            "b7c4facc2afdba1d79aaa6657f5f6353873ae4db0ef30a20fc0e089a355e38c4"
+        );
+        assert_eq!(
+            hash_object(scripted.as_bytes()).to_string(),
+            "99b41b0f30bf51e76dc310610d1e8042cb8cdd896cccffb0c5179166a63f91c4"
+        );
         assert!(scripted.lines().nth(55).unwrap().contains(&format!(
             "palette={}",
             hash_object(&engine_animation::pack_pose_bytes(&expected))

@@ -848,11 +848,23 @@ impl PlaySession {
     /// instant — a coherent eye→camera boom over the derived room
     /// world.
     pub fn camera_pose(&self) -> engine_core::CameraPose {
-        camera_pose_obstructed(
-            &self.driver.presentation_state(),
-            self.driver.config(),
-            self.driver.world(),
-        )
+        let player = self.presented();
+        let config = self.driver.config();
+        let world = self.driver.world();
+        #[cfg(feature = "sqlite")]
+        if self.pusher.is_some() && self.third_person() {
+            // Look over the right shoulder so the player doesn't hide the
+            // crate. Constrain the complete boom, including the offset.
+            let mut pose = engine_core::camera_pose(&player, config);
+            let forward = engine_core::player::look_direction(pose.yaw, 0.);
+            pose.position[0] -= 1.95 * forward[2];
+            pose.position[2] += 1.95 * forward[0];
+            pose.position[1] += 0.65;
+            pose.yaw += 0.35;
+            pose.pitch = (pose.pitch - 0.46).max(-std::f32::consts::FRAC_PI_2);
+            return engine_core::player::constrain_camera_pose(pose, &player, config, world);
+        }
+        camera_pose_obstructed(&player, config, world)
     }
 
     /// The scripted input surface (the m4c replay fixture's drive):

@@ -554,9 +554,7 @@ pub(in crate::app) fn composed_world_translation_with(
 /// glTF skin and animation clip whose canonical source bytes
 /// (`postrust/skin-source/1`, the `admitted_skin` wiring's form)
 /// feed engine-animation's typed boundary and the renderer's
-/// skinned path. Fail-closed both ways: a reader that does not know
-/// the discriminant refuses it typed, and this build refuses every
-/// value past 1.
+/// skinned path. Readers refuse unknown discriminants.
 ///
 /// The overnight B2+B7 phase 2 mints the third kind:
 /// [`AssetKind::CookedTexture`] (discriminant 2) names the
@@ -680,7 +678,7 @@ pub(in crate::app) fn play_collision_role(
     }
     match object.play_geometry(document) {
         PlayGeometry::SkinnedMesh => Err(format!(
-            "object {} ({}) uses SkinnedMesh, which has no authored collision shape; detach it from the Play scene",
+            "object {} ({}) uses SkinnedMesh, which has no authored collision shape; assign a player collider or detach it from the Play scene",
             object.id, object.name
         )),
         PlayGeometry::StaticMesh if object.id == held => Err(format!(

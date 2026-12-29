@@ -11,8 +11,16 @@ fn main() {
         [_, leg] if leg == "shadow" => {
             checks::pusher_shadow_output_matches_the_cpu_raycaster_on_device
         }
+        #[cfg(all(feature = "sqlite", feature = "test-support"))]
+        [_, leg, project, output] if leg == "room" => {
+            engine_slice::app::check_pusher_room(project.as_ref(), output.as_ref())
+                .expect("Pusher room check");
+            return;
+        }
         _ => {
-            eprintln!("usage: pusher_device color|shadow");
+            eprintln!(
+                "usage: pusher_device color|shadow; with sqlite and test-support: room <project> <new-directory>"
+            );
             std::process::exit(2);
         }
     };

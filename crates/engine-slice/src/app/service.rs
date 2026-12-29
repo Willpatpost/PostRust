@@ -912,8 +912,8 @@ impl ProjectService {
 
     /// Check the actual derived colliders in their deterministic order,
     /// refusing authored geometry outside the room or independent obstacles
-    /// blocking the fixed spawn. Overlap with the moving held body is not
-    /// refused: legacy first-step depenetration remains unchanged (CA-001).
+    /// blocking the spawn. Only the legacy fixed spawn permits overlap
+    /// with the moving body for first-step depenetration (CA-001).
     fn validate_play_start(
         session: &PlaySession,
         held: u64,

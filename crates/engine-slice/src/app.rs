@@ -131,6 +131,8 @@ mod nav;
 mod sample;
 #[cfg(feature = "presentation")]
 mod viewport;
+#[cfg(all(feature = "test-support", feature = "presentation"))]
+pub use hub::check_pusher_room;
 #[cfg(feature = "presentation")]
 pub use hub::run_hub;
 

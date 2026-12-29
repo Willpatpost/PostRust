@@ -121,8 +121,10 @@ impl Hub {
             .selected()
             .or_else(|| state.service.objects().first().map(|object| object.id));
         if state.importing_pusher {
-            let result = target
-                .ok_or_else(|| "Create a box for the player first.".to_owned())
+            let result = state
+                .outliner
+                .selected()
+                .ok_or_else(|| "Select a box for the player first.".to_owned())
                 .and_then(|id| {
                     state
                         .service

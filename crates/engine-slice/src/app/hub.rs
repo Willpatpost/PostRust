@@ -11,7 +11,11 @@ mod import;
 mod path_field;
 mod preview;
 mod project;
+#[cfg(feature = "test-support")]
+mod pusher_device;
 mod pusher_view;
+#[cfg(feature = "test-support")]
+pub use pusher_device::check_pusher_room;
 mod run;
 mod view;
 pub use run::run_hub;
