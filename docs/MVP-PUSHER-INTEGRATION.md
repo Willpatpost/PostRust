@@ -1,9 +1,9 @@
 # MVP pusher integration and M1 baseline
 
-> **Status: ACTIVE PLAN / POST-BASELINE EVIDENCE ADDENDUM.** Sections 1–7 record
-> the original implementation sequence and evidence requirements. Section 8 records
-> later measured evidence and a proposed dispatch refinement. Neither this document
-> nor its addendum claims that the MVP or integrated game slice is complete.
+> **The first playable Pusher room is on the MVP branch.** See
+> [section 9](#9-play-the-pusher-room) for controls, replay, M1 measurements
+> and the unresolved shadow depth check. Sections 1–8 retain the plan and
+> pre-implementation evidence. Full device qualification remains open.
 
 ## 1. Baseline and authority
 
@@ -235,7 +235,6 @@ failures=0
 
 run() {
   command_name="$1"
-  shift
   {
     printf '\n>>> %s\n' "$command_name"
     printf 'COMMAND'
@@ -523,3 +522,144 @@ refinement, not a claim that implementation has been dispatched:
 - CI watch item: the macOS T09 wall-clock assertion remains unchanged and can recur.
   PR #362's original failure, diagnostic rerun, and post-merge green run are preserved
   under `/tmp/opencode/postrust-pr362/`; no permanent de-flake change was made.
+
+## 9. Play the Pusher room
+
+**2026-12-29.** The first interaction runs on `mvp/pusher-integration`.
+The owner authorized branch implementation, M1 checks and a PR after the
+section 8 handoff. The strict shadow depth check remains open. The room
+does not qualify the renderer, audio quality or sustained performance.
+
+### Editor walkthrough
+
+1. From this checkout, run `cargo run --locked -p engine-slice -- --app`
+   with the normal desktop prerequisites. On the M1, use the adjacent
+   Vulkan libraries described [below](#m1-checks) if the loader is missing.
+   Create a fresh project and keep the original crate at the origin.
+2. Press **N** for a second box. Select the second outliner row. Press **K**,
+   enter the absolute path to [sample/pusher.glb](../sample/pusher.glb)
+   and press Enter. **I** still imports static artwork.
+3. Use the translation inspector to set X to 0, Y to 0 and Z to 2.5.
+   Commit each changed field with Enter. Press **S** and **G** to save the
+   placement and assign the player controller. The status line should
+   show the player collider. On a static mesh, **G** assigns a fixed
+   bottom-centred unit box. Import and assignment persist immediately.
+4. Select the **original crate**. Press **P** to play and hold **W**.
+   The player starts in third person. The crate moves on contact, the
+   pose changes and the first positive horizontal impulse requests the
+   existing Impact cue. Sustained contact does not repeat the cue.
+   **F8** toggles shadow preview, **P** pauses or resumes, **T** steps
+   while paused and **Esc** stops. Play leaves the saved layout intact.
+5. Close and reopen the project. Select the crate and repeat. Start with
+   a disposable project because older builds reject the collider kind.
+
+Checked Play requires one moving box. The optional single player must
+stand on the floor on the quarter-metre grid, inside the room and clear
+of other colliders. Checked transforms are translation-only. The importer
+accepts embedded glTF 2.0 or GLB with the resident non-indexed NPC mesh,
+matching eleven joints and inverse binds, and one looping LINEAR clip.
+Its translation and X-rotation channels share a timeline. The final
+key repeats the starting pose. This preserves the renderer's fixed
+palette and prevents a different mesh being silently substituted.
+See the [contract and alternatives](engineering-excellence/DECISIONS.md#pusher-room-contract).
+
+### Reproduce from the command line
+
+Run in Bash from the repository root. Keep the project closed in the GUI.
+Use a fresh temporary directory for each run. The recorder refuses to
+overwrite an existing file.
+
+```bash
+d=$(mktemp -d)
+r="$d/room"
+e=target/debug/engine-slice
+export CARGO_BUILD_JOBS=3
+cargo build --locked -p engine-slice
+python3 -X utf8 scripts/verify-foundations.py "$e" >"$d/desktop"
+"$e" --app new "$r"
+"$e" --app add-box "$r" Player 0 0 2.5
+"$e" --app import-pusher "$r" 2 sample/pusher.glb
+"$e" --app collider "$r" 2
+"$e" --app objects "$r"
+"$e" --app pusher-record "$r" 1 "$d/default.trace"
+"$e" --app pusher-verify "$r" 1 "$d/default.trace"
+cargo build --locked -p engine-slice --no-default-features --features sqlite
+python3 -X utf8 scripts/verify-foundations.py "$e" >"$d/headless"
+cmp "$d/headless" "$d/desktop"
+"$e" --app pusher-verify "$r" 1 "$d/default.trace"
+"$e" --app pusher-record "$r" 1 "$d/headless.trace"
+cmp "$d/default.trace" "$d/headless.trace"
+shasum -a 256 "$d/"*.trace
+```
+
+The report binds the canonical document, its asset identities and the
+selected crate to a fixed input script at 60 Hz. It runs 90 forward ticks
+and 60 idle ticks. Each line covers the player fingerprint, dynamics,
+packed pose digest and cumulative impacts. Verification reopens the same
+saved room and reports the first different tick. Tick 0 denotes the
+header. Live input recording and arbitrary actor checkpoint restore are
+outside this version. Import requires the presentation build. The
+SQLite-only build can replay stored artwork.
+
+### M1 checks
+
+Use the same shell and project. This machine has the loader and MoltenVK
+under `/usr/local/lib`. Use executable-adjacent copies and a local ICD
+with a relative path. Leave system registration intact. Run each leg as
+a separate process on the main thread. A single libtest worker still
+failed with `No available video device` (exit 101 for each isolated leg).
+
+```bash
+cargo build --locked -p engine-slice --features test-support --example pusher_device -j 3
+cp target/debug/examples/pusher_device /usr/local/lib/lib{vulkan.1,MoltenVK}.dylib "$d/"
+sed 's|../../../lib/libMoltenVK.dylib|./libMoltenVK.dylib|' \
+  /usr/local/share/vulkan/icd.d/MoltenVK_icd.json >"$d/MoltenVK_icd.json"
+export VK_DRIVER_FILES="$d/MoltenVK_icd.json"
+"$d/pusher_device" room "$r" "$d/captures"
+"$d/pusher_device" color
+"$d/pusher_device" shadow
+```
+
+To open the interactive editor with those same libraries, rebuild the
+desktop binary using `cargo build --locked -p engine-slice`, then run
+`cp target/debug/engine-slice "$d/"` and `"$d/engine-slice" --app` in the
+same shell. Open the project at `$r` after the room leg exits.
+
+The room leg opens a saved project with the first object as the crate,
+advances Play through the editor frame and audio path and writes PPMs at
+ticks 0 and 55. It requires different images and shadow maps, one proxy
+draw per capture, one impact, active audio, no refused cues and clean
+validation. The color and depth legs use the separate controlled skin
+fixture. The depth leg now explicitly enables the shadow pass and puts
+the figure at X = 10.5 m on the east road. At the origin a building
+occluded the entire cast. A missing pass or an unchanged map cannot pass.
+
+### Evidence for the first interaction
+
+Implementation commit `8de68bc337d1c4056631cb58a015218c8c2d7308`, tree
+`6deb144aa7ea4ca58f3026d5ba1a98b549c2c25c`. Commands and results below
+refer to that code tree. Apple M1 MacBook Air, macOS 27.2.1 (26B131),
+aarch64 Rust 1.99.1, AC power, low power mode off. The device build was
+debug with Vulkan validation active, MoltenVK SHA-256
+`583db6b034852823ad40c0c80fe0f5f145bd55b031310d356c29d685efe8d61c`.
+The M1 evidence was collected locally with owner permission. No timing
+or acoustic measurement was taken.
+
+| Command or workload | Exit | Observation |
+| --- | --- | --- |
+| CLI sequence above including both foundation checks and both `cmp` calls | 0 | First impact at tick 25. Both reports hashed to `fd5fa4339f89af6e8ff2c21bd057425a117102e0d022ec416351822c85a7121e`. |
+| `pusher-verify` after changing tick 55 to `impacts=0`, then separately after `--app move "$r" 2 1 0 2.5` | 1, 1 | Mismatches at ticks 55 and 0 respectively. Returning X to 0 restored the original match (exit 0). |
+| Device build and `pusher_device room` above | 0, 0 | CoreAudio active on MacBook Air Speakers. Two presented 800×500 frames, one impact and zero refused cues. |
+| `pusher_device color` | 0 | 57,600 comparison pixels, maximum RGB error 1/255. 65,536 pixels changed from rest. |
+| `pusher_device shadow` | **101** | 76 changed texels on each side. 89 of 152 depths exceeded 3×10⁻⁷. Worst at (442, 528), GPU 0.62387156 and CPU 0.6238685, absolute difference 3.04×10⁻⁶. |
+| `cargo fmt --all -- --check` and `cargo clippy --locked --workspace --all-targets -- -D warnings` | 0, 0 | Strict all-target Clippy also passed for engine-slice with crash-test-seams and test-support, and separately without defaults with sqlite, presentation or neither. |
+| `cargo test --locked -p engine-slice --features crash-test-seams,test-support --test cli_corpus` | 0 | 30 passed. |
+| Both heavy g1 Cargo invocations in [engine CI](../.github/workflows/engine-ci.yml), including doctests | 0 | macOS 1,329 passed, 80 ignored, 72 result lines. Three added cases cover importer rejection and fidelity, the editor lifecycle and the static box. Hosted platform confirmation remains separate. |
+
+All three device legs logged zero validation warnings and errors. The
+editor test drives the import form, inspector, save, assignment, Play,
+pause, step, stop and reopen through hub handlers. It pins the document
+and full report hashes for CI. The UI-created box and CLI-named Player
+have different names and therefore different scene identities. The
+remaining acceptance work includes hosted cross-platform confirmation,
+the depth discrepancy and listening review. No threshold was changed.

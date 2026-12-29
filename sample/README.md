@@ -14,6 +14,15 @@ for the alpha's definition, copy list, and assembly recipe).
 | `FIRST-RUN.txt` | The user guide shipped in the alpha directory (copied beside the exe and the mesh at assembly). |
 | `sample-project/` | NOT committed — and NOT shipped by default (the owner's 2026-12-02 ruling (a): the alpha carries no pre-generated project; FIRST-RUN's import-from-scratch path carries the first run). The in-crate generator remains the OPT-IN fixed-path form: an alpha resting at one path may generate the project there (the exact command in [ALPHA-PORTABLE.md](../docs/engineering-excellence/ALPHA-PORTABLE.md)'s generator section), so it always mints the current scene format. Location-bound: it opens only at the path it was generated at. |
 
+## Pusher development fixture
+
+[`pusher.glb`](pusher.glb) is the existing PostRust humanoid and one-second
+push clip exported to an embedded glTF 2.0 file. Use the editor's K import
+on a second box. See the [room walkthrough](../docs/MVP-PUSHER-INTEGRATION.md#9-play-the-pusher-room).
+This fixture is separate from the portable alpha copy list. The import
+battery compares the decoded joints and keys against
+[`pusher_skin_asset`](../crates/engine-slice/src/admitted_skin.rs).
+
 ## What is pinned, where
 
 Two batteries witness this area's content. The mesh-side legs live

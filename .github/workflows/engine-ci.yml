@@ -14,8 +14,9 @@ on:
       - "rust-toolchain.toml"
       - ".github/workflows/engine-ci.yml"
       - "scripts/**"
-      # The sample and heavy editor batteries read this mesh fixture.
+      # The sample and editor tests read these mesh fixtures.
       - "sample/crate-mesh.glb"
+      - "sample/pusher.glb"
       - "examples/night-counter/build.py"
       - "examples/night-counter/counter.glb"
       - "examples/night-counter/record_booth/**"
@@ -32,6 +33,7 @@ on:
       - ".github/workflows/engine-ci.yml"
       - "scripts/**"
       - "sample/crate-mesh.glb"
+      - "sample/pusher.glb"
       - "examples/night-counter/build.py"
       - "examples/night-counter/counter.glb"
       - "examples/night-counter/record_booth/**"

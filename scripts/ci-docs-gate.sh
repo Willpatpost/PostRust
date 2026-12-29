@@ -78,6 +78,7 @@ docs/engineering-excellence/EVIDENCE-RETENTION.md docs/MVP-PUSHER-INTEGRATION.md
 NON_ENTRY_TRIGGER_PATHS="crates/** build/** vendored/sqlite/** .cargo/** Cargo.toml
 Cargo.lock rust-toolchain.toml .github/workflows/engine-ci.yml scripts/**
 sample/crate-mesh.glb
+sample/pusher.glb
 examples/night-counter/build.py
 examples/night-counter/counter.glb
 examples/night-counter/record_booth/**

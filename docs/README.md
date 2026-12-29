@@ -8,7 +8,7 @@
 | Check the editor workflow or test display scaling | [Editor roadmap](EDITOR-ROADMAP.md) and [desktop verification](EDITOR-ROADMAP.md#desktop-verification) |
 | Assemble a portable build | [Packaging and qualification](engineering-excellence/ALPHA-PORTABLE.md) |
 | Find a campaign item, design or earlier document | [Engineering index](engineering-excellence/README.md) and [program register](engineering-excellence/PROGRAM-REGISTER.md) |
-| Prepare the pusher MVP and capture the M1 baseline | [MVP pusher integration](MVP-PUSHER-INTEGRATION.md) |
+| Play the Pusher room, verify replay and inspect the M1 evidence | [MVP pusher integration](MVP-PUSHER-INTEGRATION.md) |
 | Check which docs-only changes trigger CI | [Entry-document inventory](#entry-document-inventory) |
 
 ## Entry-document inventory

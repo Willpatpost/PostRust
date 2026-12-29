@@ -12286,3 +12286,35 @@ build the Night Market sources from #361 (tree
 (9 of 11 views, measured by comparing PPM bytes with Python).
 The cause of the MoltenVK divergence remains open. The existing exact
 CI comparison is unchanged.
+
+## Pusher room contract
+
+2026-12-29, branch `mvp/pusher-integration`. The owner authorized the first
+interaction, M1 checks, a branch push and a PR. See the
+[reproduction and evidence](../MVP-PUSHER-INTEGRATION.md#9-play-the-pusher-room)
+for the measured tree and exit statuses.
+
+- **Import and rendering.** The resident NPC draw has one vertex stream.
+  Accepting arbitrary geometry here would display a different mesh. Validate
+  that stream and the eleven-joint bind rig before admitting the file's own
+  clip. A general skin renderer remains a separate decision. The static
+  importer still refuses skins.
+- **Collision and compatibility.** Inferring collision from a mesh would
+  change existing visual-only placements. A required new field would also
+  change old scene bytes. The author opts in per instance through asset
+  kind 3. The `postrust/play-collider/1` payload selects a bottom-centred unit
+  box (0) or the existing player controller (1). The scene and backup use
+  the same discriminant table. Older readers reject the new kind. This is
+  a reason to try it on a new project. No migration runs on old rooms.
+- **Replay.** Keep the existing reference-room checkpoint reader intact.
+  Bind a separate fixed-input report to the saved scene hash, including
+  asset identities, and the selected crate ID. Include the palette digest
+  and impact count at each tick so a visual or cue divergence is observable
+  even with unchanged player motion. Hardware audio stays outside simulation.
+  This does not serialize arbitrary live inputs or mid-contact actor state.
+- **Device evidence.** Cocoa needs the process main thread here. The example
+  calls the same checks as the ignored tests. Request a real shadow pass
+  and expose the actor to the light so zero coverage cannot pass.
+  **OWNER-RATIFICATION** is required for a change in the acceptance contract.
+  Keep the strict Pusher depth assertion and its failing result visible.
+  Investigate the depth discrepancies before making renderer scaling claims.
