@@ -44,6 +44,7 @@ impl ProjectScreen {
             return None;
         }
         self.composition.stale = false;
+        self.composition.player = None;
         // The per-object placements (Phase 1, slice c): every
         // mesh-bearing object at its CURRENT pose — its own
         // references plus its instantiated definition's (the
@@ -53,6 +54,18 @@ impl ProjectScreen {
         // mesh still places exactly as the M5 single-mesh form did.
         let mut placements = Vec::new();
         for object in self.service.objects() {
+            if object.play_geometry(self.service.document())
+                == crate::app::PlayGeometry::SkinnedMesh
+            {
+                match super::pusher_view::ready_pose(&self.service, object) {
+                    Ok(block) if self.composition.player.is_none() => {
+                        self.composition.player = Some((object.id, block))
+                    }
+                    Ok(_) => self.refusal = Some("Only one Pusher can be displayed.".into()),
+                    Err(e) => self.refusal = Some(e),
+                }
+                continue;
+            }
             let references: Vec<_> =
                 static_mesh_references(&object_references(&self.service, object))
                     .copied()
@@ -268,7 +281,11 @@ pub(super) fn push_play_crate(
         let role = play_collision_role(state.service.document(), object, held).ok();
         if matches!(
             role,
-            Some(PlayCollisionRole::DynamicBox | PlayCollisionRole::VisualOnly)
+            Some(
+                PlayCollisionRole::DynamicBox
+                    | PlayCollisionRole::VisualOnly
+                    | PlayCollisionRole::Player
+            )
         ) {
             continue;
         }
@@ -367,9 +384,11 @@ mod hub_m1_tests {
             play: None,
             preview_shadows: false,
             import: None,
+            importing_pusher: false,
             bind: None,
             bind_presets: None,
             composition: Composition {
+                player: None,
                 placed_vertices: None,
                 placed: Vec::new(),
                 stale: false,

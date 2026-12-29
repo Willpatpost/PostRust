@@ -6397,6 +6397,135 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn pusher_import_place_play_stop_reopen_and_replay() {
+        use engine_animation::gltf_skin::SkinEvalScratch;
+        let root = scratch_root();
+        let (project, mut hub) = p0e2_fresh_project(&root, "Pusher");
+        hub.apply(Action::CreateObject);
+        hub.project_press(None, Some(1), None, false);
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/pusher.glb");
+        let KeyRoute::Action(import) = hub.key_route(Keycode::K, false, false) else {
+            panic!()
+        };
+        hub.apply(import);
+        hub.text(file.to_str().unwrap());
+        hub.apply(Action::ConfirmImport);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let state = editor_probe_state(&mut hub);
+        assert!(state.service.derive_saved_play_for_object(1).is_err());
+        state.edit.restore([0., 0., 2.5]);
+        hub.apply(Action::Save);
+        let KeyRoute::Action(assign) = hub.key_route(Keycode::G, false, false) else {
+            panic!()
+        };
+        hub.apply(assign);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let state = editor_probe_state(&mut hub);
+        assert!(state.service.derive_saved_play_for_object(2).is_err());
+        let saved = state.service.document().encode();
+        state.composed_program().unwrap();
+        let (id, ready) = state.composition.player.unwrap();
+        assert_eq!(id, 2);
+        let mut scratch = SkinEvalScratch::new(engine_animation::HUMANOID_JOINTS);
+        assert!(
+            pusher_view::Figure::for_screen(state, &mut scratch)
+                .unwrap()
+                .is_some()
+        );
+        hub.project_press(None, Some(0), None, false);
+        hub.apply(Action::Play);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let state = editor_probe_state(&mut hub);
+        let play = state.play.as_mut().unwrap();
+        assert_eq!(play.readout().player.position, [0., 0., 2.5]);
+        assert!(play.third_person());
+        for _ in 0..55 {
+            play.frame(Duration::from_nanos(16_666_667), play_forward());
+        }
+        assert_eq!(play.dynamics().tick(), 55);
+        assert!(play.crate_translation()[2] < -0.5);
+        let actor = play.pusher.as_ref().unwrap();
+        assert_eq!(actor.impacts, 1);
+        let mut expected = ready;
+        actor.pose(55, &mut scratch, &mut expected).unwrap();
+        assert_ne!(ready, expected);
+        let scripted = state.service.pusher_replay(1).unwrap();
+        assert!(scripted.lines().nth(55).unwrap().contains(&format!(
+            "palette={}",
+            hash_object(&engine_animation::pack_pose_bytes(&expected))
+        )));
+        let play = state.play.as_ref().unwrap();
+        let mut world = Vec::new();
+        push_play_crate(&mut world, state, play);
+        assert_eq!(world.len(), 36, "only the moving crate is emitted as a box");
+        let figure = pusher_view::Figure::for_screen(state, &mut scratch)
+            .unwrap()
+            .unwrap();
+        let mut frame = play_submission(1., (256, 256), &world, &[], play);
+        figure.submit(&mut frame);
+        let pop = frame.scene.unwrap().population.unwrap();
+        assert_eq!(pop.npc.len(), 1);
+        assert_eq!(pop.npc_poses, &[expected]);
+        assert_eq!(pop.npc[0].transform.pos, play.presented().position);
+        hub.apply(Action::Pause);
+        let state = editor_probe_state(&mut hub);
+        let play = state.play.as_mut().unwrap();
+        play.frame(Duration::from_secs(1), play_forward());
+        assert_eq!(play.dynamics().tick(), 55);
+        play.request_step();
+        play.frame(Duration::ZERO, play_forward());
+        assert_eq!(play.dynamics().tick(), 56);
+        assert_eq!(play.pusher.as_ref().unwrap().impacts, 1);
+        hub.apply(Action::Stop);
+        assert_eq!(
+            editor_probe_state(&mut hub).service.document().encode(),
+            saved
+        );
+        hub.close_project().unwrap();
+        hub.opened_project(ProjectService::open(&project));
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(state.service.document().encode(), saved);
+        assert_eq!(state.service.pusher_replay(1).unwrap(), scripted);
+        state.service.move_object(2, [0., 0., 0.]).unwrap();
+        assert!(state.service.pusher_replay(1).is_err());
+        state.service.move_object(2, [1., 0., 2.5]).unwrap();
+        let miss = state.service.pusher_replay(1).unwrap();
+        assert_ne!(miss.lines().next(), scripted.lines().next());
+        assert!(miss.lines().skip(1).all(|row| row.ends_with("impacts=0")));
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn explicit_art_box_collides_after_reopen_without_a_second_draw() {
+        let root = scratch_root();
+        let (project, mut hub) = p0e2_fresh_project(&root, "Static proxy");
+        hub.apply(Action::CreateObject);
+        hub.project_press(None, Some(1), None, false);
+        import_through_the_hub(&mut hub, &write_triangle(&root, "wall.glb"));
+        let state = editor_probe_state(&mut hub);
+        let before = state.service.derive_saved_play_for_object(1).unwrap();
+        let count = before.collision_world().colliders().len();
+        assert!(state.service.assign_collider(1).is_err());
+        state.service.assign_collider(2).unwrap();
+        let saved = state.service.document().encode();
+        state.service.assign_collider(2).unwrap();
+        assert_eq!(saved, state.service.document().encode());
+        hub.close_project().unwrap();
+        hub.opened_project(ProjectService::open(&project));
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(saved, state.service.document().encode());
+        state.composed_program().unwrap();
+        let play = state.service.derive_saved_play_for_object(1).unwrap();
+        assert_eq!(play.collision_world().colliders().len(), count + 1);
+        let mut world = Vec::new();
+        push_play_crate(&mut world, state, &play);
+        assert_eq!(world.len(), 36);
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn review218_repeat() {
         let (root, mut hub) = editor_probe_project();
         hub.project_press(None, Some(0), None, false);

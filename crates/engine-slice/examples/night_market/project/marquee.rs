@@ -254,6 +254,10 @@ fn add_use(
 
 fn inspect_art(project: &ProjectService, reference: AssetRef) -> Option<(ArtIssueKind, String)> {
     match reference.kind {
+        AssetKind::Collider => Some((
+            ArtIssueKind::Unsupported,
+            "Marquee does not consume Play colliders".to_owned(),
+        )),
         AssetKind::StaticMesh => match project.read_asset(&reference) {
             Err(AssetError::Missing { hash }) => Some((
                 ArtIssueKind::Missing,

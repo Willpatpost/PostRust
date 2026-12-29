@@ -6,6 +6,25 @@ pub(super) use gltf::{MAX_SOURCE_BYTES as MAX_MESH_BYTES, admitted_mesh_envelope
 use std::path::PathBuf;
 
 impl Hub {
+    pub(super) fn assign_collider(&mut self) {
+        let Screen::Project(state) = &mut self.screen else {
+            return;
+        };
+        if let Some(why) = super::structural_edit_refusal(state) {
+            self.error = Some(why.into());
+            return;
+        }
+        if state.inspector.is_active() || state.edit.grounded() {
+            self.error = Some("Finish editing and select artwork first.".into());
+            return;
+        }
+        self.error = state
+            .service
+            .assign_collider(state.edit.held())
+            .err()
+            .map(|e| e.to_string());
+    }
+
     /// M5: opens the import form — the modal path entry for the
     /// glTF file. The never-fight contract gates the open exactly
     /// as play is gated: an in-flight drag owns the working
@@ -14,7 +33,7 @@ impl Hub {
     /// names the correction path in the error line). Unreachable
     /// while playing (the play surface's button row offers no
     /// Import), guarded anyway.
-    pub(super) fn open_import_form(&mut self) {
+    pub(super) fn open_import_form(&mut self, pusher: bool) {
         let Screen::Project(state) = &mut self.screen else {
             return;
         };
@@ -30,6 +49,7 @@ impl Hub {
             return;
         }
         self.error = None;
+        state.importing_pusher = pusher;
         state.import = Some(PathField::default());
     }
 
@@ -96,6 +116,40 @@ impl Hub {
                 return;
             }
         };
+        let target = state
+            .outliner
+            .selected()
+            .or_else(|| state.service.objects().first().map(|object| object.id));
+        if state.importing_pusher {
+            let result = target
+                .ok_or_else(|| "Create a box for the player first.".to_owned())
+                .and_then(|id| {
+                    state
+                        .service
+                        .import_pusher(id, &source)
+                        .map_err(String::from)
+                });
+            if let Err(why) = result {
+                self.error = Some(why);
+                self.refocus_path_field();
+                return;
+            }
+            state.import = None;
+            state.composition.stale = true;
+            self.error = None;
+            return;
+        }
+        if target
+            .and_then(|id| state.service.object_with(id))
+            .is_some_and(|o| {
+                o.play_geometry(state.service.document()) == crate::app::PlayGeometry::SkinnedMesh
+                    || o.assets.iter().any(|a| a.kind == AssetKind::Collider)
+            })
+        {
+            self.error = Some("Choose a separate object for the static mesh.".into());
+            self.refocus_path_field();
+            return;
+        }
         let (candidate, envelope) = match gltf::import_for_store(&source) {
             Ok((program, envelope)) => (expanded_vertices(&program), envelope),
             Err(refusal) => {
@@ -126,10 +180,6 @@ impl Hub {
         // D2 compatibility view's own target, the M5 flow's born
         // crate; the empty scene takes the service's explicit
         // refusal at the door).
-        let target = state
-            .outliner
-            .selected()
-            .or_else(|| state.service.objects().first().map(|object| object.id));
         let attach = match target {
             Some(target) => state.service.attach_asset(target, reference),
             None => Err(crate::app::ServiceError::Refusal(

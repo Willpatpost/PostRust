@@ -1019,7 +1019,7 @@ else
 fi
 # (final-ci-pins, 2026-12-24 EST) Directly mirror the measured shared-base and Windows g1 pins.
 blk=$(sed -n "/- name: Tests (heavy shard g1 /,/RESULT-LINE MISMATCH/p" "$wf")
-for lit in 'expected=1327' 'MINGW*|MSYS*|CYGWIN*) expected=1319 ;;' 'expected_results=72'; do
+for lit in 'expected=1329' 'MINGW*|MSYS*|CYGWIN*) expected=1321 ;;' 'expected_results=72'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then note "g1 measured platform pin present: $lit"
   else failed "g1 measured platform pin ABSENT: $lit"; fi
 done
@@ -1134,8 +1134,8 @@ done
 # shard 2227/0/11/49 unchanged. Windows and macOS remain UNMEASURED;
 # shared g2 candidate pins are not Windows actuals.
 # (final-ci-pins, 2026-12-24 EST) MEASURED post-listing Linux groups: g1+doc 1326/80/72, g2 109/14/16, g3 260/7/20. Heavy mirrors are 1695/101/108; hosted Ubuntu agrees and every new target passes on every OS.
-# Pusher import adds one passing g1 test.
-[ "$heavy_sum_p" -eq 1696 ] && note "the three heavy-group passed pins sum to the current aggregate (1696)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1695"
+# Pusher adds three passing g1 tests (import, lifecycle, static proxy).
+[ "$heavy_sum_p" -eq 1698 ] && note "the three heavy-group passed pins sum to the current aggregate (1698)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1698"
 # (d2 storage hop, 2026-12-19) the +2 slice lib witnesses (the A1 registration-boundary refusal + the A2 bound/parse batteries; platform-uniform; ignored + result lines unmoved): g1 1150 -> 1152 / Win 1144 -> 1146; the heavy sum 1513 -> 1515 (MEASURED 1152/67/67 at 7bba86b9 by the lane's verbatim pair, Chain/Doc EXIT 0, ZERO FAILED-lines — raw log + summary retained at d2-evidence/; the orchestrator re-parsed at intake — digit-exact; the pin commit moves the workflow mirrors in the SAME commit per the lease law; CI + the review re-derive).
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.

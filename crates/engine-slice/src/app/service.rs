@@ -841,6 +841,8 @@ impl ProjectService {
         }
 
         let mut static_poses = Vec::new();
+        let mut actor = None;
+        let mut spawn = super::play::PLAYER_SPAWN_FEET;
         for object in self.objects() {
             let role = scene::play_collision_role(self.document(), object, held)
                 .map_err(ServiceError::Refusal)?;
@@ -852,6 +854,31 @@ impl ProjectService {
             })?;
             scene::validate_play_translation_only(object, effective)
                 .map_err(ServiceError::Refusal)?;
+            if object
+                .definition
+                .and_then(|id| self.document().definition_with(id))
+                .is_some_and(|d| {
+                    d.assets
+                        .iter()
+                        .any(|r| r.kind == scene::AssetKind::Collider)
+                })
+            {
+                return Err("assign colliders directly to instances".into());
+            }
+            if object
+                .assets
+                .iter()
+                .any(|r| r.kind == scene::AssetKind::Collider)
+            {
+                self.verify_collider(object)?;
+                if let Some(skin) = self.check_art(object)? {
+                    if actor.is_some() {
+                        return Err("only one player collider is supported".into());
+                    }
+                    spawn = pose(object.id).ok_or("invalid player position")?;
+                    actor = Some(Box::new(super::pusher::Pusher::new(skin, spawn)?));
+                }
+            }
             if object.id == held || role != scene::PlayCollisionRole::StaticBox {
                 continue;
             }
@@ -870,10 +897,15 @@ impl ProjectService {
             static_poses.push((object.id, object_pose));
         }
 
-        let session = PlaySession::with_boxes(
+        let mut session = PlaySession::with_spawn(
             position,
             static_poses.iter().map(|(_, object_pose)| *object_pose),
+            spawn,
         );
+        session.pusher = actor;
+        if session.pusher.is_some() {
+            session.toggle_camera();
+        }
         Self::validate_play_start(&session, held, &static_poses)?;
         Ok(session)
     }
@@ -918,8 +950,13 @@ impl ProjectService {
         }
         let spawn = session.readout().player.position;
         let (min, max) = engine_core::player_box(spawn, &session.config());
+        if let Some(bounds) = session.collision_world().bounds()
+            && (0..3).any(|i| min[i] < bounds.min[i] || max[i] > bounds.max[i])
+        {
+            return Err("player collider is outside the room".into());
+        }
         for (index, collider) in colliders.iter().enumerate() {
-            if index == moving {
+            if index == moving && session.pusher.is_none() {
                 // CA-001: the moving held body keeps the legacy first-step
                 // depenetration path. Only independent obstacles refuse start.
                 continue;
@@ -928,6 +965,9 @@ impl ProjectService {
                 (0..3).all(|axis| min[axis] < collider.max[axis] && max[axis] > collider.min[axis]);
             if !overlaps {
                 continue;
+            }
+            if index == moving {
+                return Err("the Pusher overlaps the moving crate".into());
             }
             if index >= first_authored {
                 let id = static_poses[index - first_authored].0;

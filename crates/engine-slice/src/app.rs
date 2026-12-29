@@ -29,6 +29,8 @@ mod preferences;
 // the m4c replay fixture reaches the scripted input surface
 // headlessly.
 pub mod play;
+mod pusher;
+mod pusher_replay;
 // The D6 street play core (bigzip Lane C): the street's physical
 // layout, its recorded fixed-tick route, its player collision world
 // and its presentation separation. Pure CPU like `play` — always

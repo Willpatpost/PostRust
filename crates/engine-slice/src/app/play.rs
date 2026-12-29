@@ -37,8 +37,9 @@
 //! contract is STRUCTURAL here: [`PlaySession::start`] takes the
 //! authored crate's translation BY VALUE and derives its own
 //! [`CollisionWorld`] and [`DynamicsWorld`] from the reference
-//! room's layout tables. Project play also freezes non-mesh sibling
-//! boxes at their composed positions. The session holds no reference to the
+//! room's layout tables. Checked project play freezes static boxes and
+//! assigned art proxies at their composed positions. An assigned Pusher
+//! supplies the spawn and owns the decoded clip. The session holds no reference to the
 //! project, the edit machine, or any authored state, so no runtime
 //! change can reach the authored data (the hub battery proves it:
 //! the store's authored-scene revision bytes and the edit machine's
@@ -186,7 +187,7 @@ const ROOM_BOUNDS_MAX: [f32; 3] = [4.0, 3.0, 4.0];
 /// the walking surface at the room's front half, facing −Z into the
 /// room (the layout's zero yaw/pitch — [`PlayerState::spawn`]'s own
 /// orientation).
-const PLAYER_SPAWN_FEET: [f32; 3] = [0.0, 0.0, 2.5];
+pub(super) const PLAYER_SPAWN_FEET: [f32; 3] = [0.0, 0.0, 2.5];
 
 /// A room goal resolved onto the quarter-metre lattice before a
 /// command opens any project. Never round a requested destination.
@@ -512,6 +513,8 @@ pub struct PlayReadout {
 /// to stop (the authored room returns with its original state — the
 /// isolation is structural, see the module docs).
 pub struct PlaySession {
+    #[cfg(feature = "sqlite")]
+    pub(super) pusher: Option<Box<super::pusher::Pusher>>,
     driver: PlayerDriver,
     /// The static room WITHOUT the crate — the dynamics world's
     /// query surface (walls, bounds, ground; the crate is a BODY,
@@ -552,13 +555,21 @@ impl PlaySession {
         crate_translation: [f32; 3],
         boxes: impl Iterator<Item = [f32; 3]>,
     ) -> Self {
+        Self::with_spawn(crate_translation, boxes, PLAYER_SPAWN_FEET)
+    }
+
+    pub(super) fn with_spawn(
+        crate_translation: [f32; 3],
+        boxes: impl Iterator<Item = [f32; 3]>,
+        spawn: [f32; 3],
+    ) -> Self {
         let static_room = boxes.fold(room_static_world(), |room, pose| {
             room.with_collider(authored_box(pose))
         });
         let mut world = static_room.clone();
         world.set_moving_box(authored_box(crate_translation));
         let driver = PlayerDriver::new(
-            PlayerState::spawn(PLAYER_SPAWN_FEET),
+            PlayerState::spawn(spawn),
             demo_player_config(),
             world,
             DEMO_TICK_HZ,
@@ -570,6 +581,8 @@ impl PlaySession {
             "the authored crate's spawn form always admits (the layout's own bounds)"
         );
         PlaySession {
+            #[cfg(feature = "sqlite")]
+            pusher: None,
             driver,
             static_room,
             dynamics,
@@ -623,6 +636,10 @@ impl PlaySession {
             self.driver.state(),
             &intent,
         );
+        #[cfg(feature = "sqlite")]
+        if let Some(actor) = &mut self.pusher {
+            actor.observe(&self.dynamics);
+        }
         self.driver.set_moving_box(mirror);
     }
 
@@ -639,6 +656,8 @@ impl PlaySession {
     ) -> Result<Vec<[f32; 2]>, engine_core::navigation::RouteError> {
         let start = RoomGoal::at(PLAYER_SPAWN_FEET[0], PLAYER_SPAWN_FEET[2])
             .expect("the room spawn is on the walking lattice");
+        #[cfg(feature = "sqlite")]
+        let start = self.pusher.as_ref().map_or(start, |actor| actor.start);
         let mut routes = engine_core::navigation::GroundRoutes::new([-4.0; 2], 0.25, [33; 2])?;
         routes
             .find(self.driver.world(), self.driver.config(), start.0, goal.0)
@@ -699,6 +718,8 @@ impl PlaySession {
         }
         let config = *self.driver.config();
         let PlaySession {
+            #[cfg(feature = "sqlite")]
+            pusher,
             driver,
             static_room,
             dynamics,
@@ -712,6 +733,10 @@ impl PlaySession {
                 state,
                 &intent,
             ));
+            #[cfg(feature = "sqlite")]
+            if let Some(actor) = pusher {
+                actor.observe(dynamics);
+            }
         });
         self.outcome_at_horizon(u64::from(step.executed_ticks))
     }
@@ -1020,6 +1045,8 @@ impl PlaySession {
         )
         .map_err(RestoreDynamicsError::Decode)?;
         Ok(PlaySession {
+            #[cfg(feature = "sqlite")]
+            pusher: None,
             driver,
             static_room,
             dynamics,

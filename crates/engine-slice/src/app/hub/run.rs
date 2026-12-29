@@ -380,6 +380,9 @@ fn preview_lighting(frame: &mut FrameSubmission<'_>, program: &SceneProgram) {
 }
 
 fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Result<(), String> {
+    let mut audio = None;
+    let mut pose_scratch =
+        engine_animation::gltf_skin::SkinEvalScratch::new(engine_animation::HUMANOID_JOINTS);
     let mut snapshot = InputSnapshot::default();
     let mut view = HubView::default();
     // Keeps the last successfully attached scene across project switches.
@@ -548,7 +551,20 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             if mapped.toggle_camera {
                 play.toggle_camera();
             }
+            if play.pusher.is_some() && audio.is_none() {
+                let device = engine_shell::Audio::initialize(app.platform());
+                if let engine_shell::AudioStatus::Silent { reason } = device.status() {
+                    hub.error = Some(format!("Audio unavailable: {reason}"));
+                }
+                audio = Some(device);
+            }
+            let before = play.pusher.as_ref().map_or(0, |p| p.impacts);
             play.frame(split.sim_advance, mapped.intent);
+            if let (Some(actor), Some(device)) = (&play.pusher, &mut audio) {
+                for _ in before..actor.impacts {
+                    device.play(engine_shell::Cue::Impact);
+                }
+            }
         }
         if snapshot.window_minimized || extent.0 == 0 || extent.1 == 0 {
             // Preserve pending visual updates through any number of minimized polls.
@@ -610,8 +626,13 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 let objects = state.service.objects();
                 let holds = |id: u64| {
                     state
-                        .current_translation(id)
-                        .is_some_and(|pose| state.placement_holds(id, pose))
+                        .composition
+                        .player
+                        .as_ref()
+                        .is_some_and(|(player, _)| *player == id)
+                        || state
+                            .current_translation(id)
+                            .is_some_and(|pose| state.placement_holds(id, pose))
                 };
                 viewport::rebuild_objects_world_vertices(
                     &mut crate_vertices,
@@ -671,7 +692,7 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             };
             let play = state.play.as_ref().expect("playing implies the session");
             push_play_crate(&mut play_world, state, play);
-            if play.third_person() {
+            if play.third_person() && play.pusher.is_none() {
                 let presented = play.presented();
                 let config = play.config();
                 engine_renderer::scene::push_box(
@@ -719,6 +740,14 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             && let Some(program) = attached.as_ref()
         {
             preview_lighting(&mut submission, program);
+        }
+        let figure = if let Screen::Project(state) = &hub.screen {
+            super::pusher_view::Figure::for_screen(state, &mut pose_scratch)?
+        } else {
+            None
+        };
+        if let Some(figure) = &figure {
+            figure.submit(&mut submission);
         }
         let frame = renderer
             .submit_frame(submission)

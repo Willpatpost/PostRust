@@ -586,26 +586,30 @@ pub enum AssetKind {
     /// pipeline: the bytes feed the renderer's validated-texture
     /// boundary, not a mesh pipeline.
     CookedTexture,
+    /// Explicit, instance-local collision assignment for artwork.
+    Collider,
 }
 
 impl AssetKind {
     /// The wire discriminant (`StaticMesh` is 0, `SkinnedMesh` is
-    /// 1, `CookedTexture` is 2).
+    /// 1, `CookedTexture` is 2 and `Collider` is 3).
     pub(crate) const fn discriminant(self) -> u64 {
         match self {
             AssetKind::StaticMesh => 0,
             AssetKind::SkinnedMesh => 1,
             AssetKind::CookedTexture => 2,
+            AssetKind::Collider => 3,
         }
     }
 
     /// Decodes the wire discriminant — fail-closed on every value
     /// this build does not define (never a guess across kinds).
-    fn from_discriminant(value: u64) -> Result<Self, SaveError> {
+    pub(crate) fn from_discriminant(value: u64) -> Result<Self, SaveError> {
         match value {
             0 => Ok(AssetKind::StaticMesh),
             1 => Ok(AssetKind::SkinnedMesh),
             2 => Ok(AssetKind::CookedTexture),
+            3 => Ok(AssetKind::Collider),
             discriminant => Err(SaveError::Enum {
                 section: ASSETS_SECTION_DOMAIN,
                 discriminant,
@@ -615,12 +619,13 @@ impl AssetKind {
 }
 
 /// A derived collision role for one object in the current Play session.
-/// This is presentation/derivation policy only, not a persisted authoring
-/// field or a new collision-format contract.
+/// Assignment comes from the instance collider asset. Selection chooses the moving box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum PlayCollisionRole {
     /// The session's single dynamic unit crate.
     DynamicBox,
+    /// The skin follows the one kinematic player controller.
+    Player,
     /// A frozen static unit box in the player and dynamics worlds.
     StaticBox,
     /// Rendered artwork with no collision contribution.
@@ -649,23 +654,30 @@ impl SceneObject {
             match asset.kind {
                 AssetKind::SkinnedMesh => return PlayGeometry::SkinnedMesh,
                 AssetKind::StaticMesh => geometry = PlayGeometry::StaticMesh,
-                AssetKind::CookedTexture => {}
+                AssetKind::CookedTexture | AssetKind::Collider => {}
             }
         }
         geometry
     }
 }
 
-/// Classify one object using the current format's explicit asset identities.
-/// Static meshes remain visual-only unless selected, which is refused rather
-/// than silently turning artwork into the dynamic crate. Skinned meshes have
-/// no supported proxy semantics and are refused wherever they appear. Cooked
-/// textures are material data and do not affect the object's box role.
+/// The selected box stays dynamic. Art participates only through an
+/// explicit collider, which checked startup validates against the store.
 pub(in crate::app) fn play_collision_role(
     document: &SceneDocument,
     object: &SceneObject,
     held: u64,
 ) -> Result<PlayCollisionRole, String> {
+    if object.assets.iter().any(|r| r.kind == AssetKind::Collider) {
+        if object.id == held {
+            return Err("select the crate before Play, not the artwork".into());
+        }
+        return match object.play_geometry(document) {
+            PlayGeometry::SkinnedMesh => Ok(PlayCollisionRole::Player),
+            PlayGeometry::StaticMesh => Ok(PlayCollisionRole::StaticBox),
+            PlayGeometry::Box => Err("collider requires artwork".into()),
+        };
+    }
     match object.play_geometry(document) {
         PlayGeometry::SkinnedMesh => Err(format!(
             "object {} ({}) uses SkinnedMesh, which has no authored collision shape; detach it from the Play scene",

@@ -1709,6 +1709,12 @@ Project commands
   --app bind-sign <directory> <id> <sign-hex>
                                     Bind a registered cooked-texture sign identity to an
                                     object through the assignment door (SQLite)
+  --app import-pusher <directory> <id> <file>
+                                    Import one compatible skin and clip (presentation)
+  --app collider <directory> <id>    Assign the player or a static unit box to art
+  --app pusher-record <directory> <crate-id> <new-file>
+  --app pusher-verify <directory> <crate-id> <file>
+                                    Replay the saved room's fixed push and release
   --app route <directory> <x> <z> [object-id]
                                     Check a quarter-metre ground route from spawn (JSON)
                                     Choose the moving box by ID (default: first saved object)
