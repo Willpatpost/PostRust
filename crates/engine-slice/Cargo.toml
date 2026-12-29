@@ -103,3 +103,7 @@ workspace = true
 [[example]]
 name = "night_market"
 required-features = ["presentation"]
+
+[[example]]
+name = "pusher_device"
+required-features = ["presentation"]
