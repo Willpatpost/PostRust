@@ -12394,13 +12394,17 @@ physical acceptance and merge remain on hold. Tested source tree:
   inner fallback and nonfinite/degenerate inputs. A separate populated-device
   regime compares noncardinal, non-unit-scale vehicles with the CPU raycaster
   without changing the pinned rest/walk regimes or their `1e-5` tolerance.
-- **Evidence.** The logging-only `5ceaf01b` tree
+- **Evidence.** In the sealed local package, the logging-only `5ceaf01b` tree
   `08bc53384e49d62dd8a530643dac3a3f4872bb55` and candidate produced
-  bit-identical rows for all 152 Pusher depth comparisons. The standalone
-  checker recomputed maximum error `2.384185791015625e-07` and rejected a
-  flipped-bit control. This is regenerated local evidence, not owner
-  acceptance. Same-device backup is not independent failure-domain
-  protection; hosted CI, listening review and physical sign-off remain open.
+  bit-identical rows for all 152 Pusher depth comparisons. The packaged
+  standalone checker recomputed maximum error `2.384185791015625e-07` and
+  rejected a flipped-bit control. These claims require the packaged raw logs,
+  checker and cited Git objects; the commit alone and hosted CI do not
+  independently reproduce them. This is regenerated local evidence, not owner
+  acceptance. Same-device backup is not independent failure-domain protection.
+  Code head `c97f7efe0d0a1d71dd671d7aef63b3d7a80786e6` passed hosted run
+  `52901704234` with 28/28 checks; later exact-head results are tracked by
+  PR #363. Listening review and physical sign-off remain open.
 
 ## PERSIST-RACE creation gate and manual recovery
 
@@ -12450,5 +12454,20 @@ primitive and cross-platform proof, so it was not adopted.
 
 The deterministic battery covers the original race, gate contention, stale
 complete and empty roots, cleanup failure before data creation, and simultaneous
-lock/cleanup failure. Final parallel and sequential stress records are retained
-with the candidate's regenerated evidence manifest.
+lock/cleanup failure. Sealed local parallel and sequential stress records are
+retained with the candidate's regenerated evidence manifest.
+
+**Dual-failure error contract (2026-12-31 follow-up).** A focused reproduction
+held the sidecar lock until `open_lock_file` returned `Busy`, then made the
+creation gate nonempty so release also failed. Returning `Busy` alone would
+discard the cleanup evidence; adding an enum variant would change the public
+API shape. The selected contract keeps `JournalError::Io` for the dual failure,
+with the dedicated operation name and `WouldBlock` when the primary was `Busy`.
+`JournalError::is_contention()` recognizes `Busy` and only that operation when
+its source also carries a private primary-`Busy` marker; operation and kind
+alone are insufficient. Both contention consumers use the classifier. Primary
+`Io/WouldBlock`, a synthetic dedicated-operation `WouldBlock`, and unrelated
+I/O remain non-contention. No enum shape, wire format, or journal-byte behavior
+changes. The regressions assert provenance, variant, source kind, classifier
+result, and both messages. Scenario-level red reproductions exited 101 before
+each correction; the updated scenarios exited 0 afterward.

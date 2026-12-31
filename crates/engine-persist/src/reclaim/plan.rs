@@ -451,7 +451,7 @@ pub fn publish_reclamation_plan(
     let authority = verify_bound_journal_authority(medium, journal_root)?;
     let guard =
         crate::journal::hold_publication_lock(journal_root).map_err(|error| match error {
-            crate::journal::JournalError::Busy { .. } => MediumError::Contention {
+            error if error.is_contention() => MediumError::Contention {
                 detail: error.to_string(),
             },
             crate::journal::JournalError::Io { op, path, source } => {

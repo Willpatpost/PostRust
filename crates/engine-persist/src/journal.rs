@@ -812,6 +812,44 @@ pub enum JournalError {
     ConflictingPayload { id: TransactionId },
 }
 
+const CREATION_GATE_DUAL_OP: &str = "open journal lock and release creation gate";
+
+#[derive(Debug)]
+struct PrimaryBusyDualError {
+    message: String,
+}
+
+impl fmt::Display for PrimaryBusyDualError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for PrimaryBusyDualError {}
+
+impl JournalError {
+    /// Whether this failure represents journal contention.
+    ///
+    /// Dual lock/cleanup failures remain `Io` so both messages survive. Only
+    /// the specific dual operation carrying the private primary-`Busy` marker
+    /// and `WouldBlock` is classified as contention; operation and kind alone
+    /// are insufficient, and unrelated I/O errors are not reclassified.
+    pub fn is_contention(&self) -> bool {
+        match self {
+            Self::Busy { .. } => true,
+            Self::Io { op, source, .. } => {
+                *op == CREATION_GATE_DUAL_OP
+                    && source.kind() == io::ErrorKind::WouldBlock
+                    && source
+                        .get_ref()
+                        .and_then(|error| error.downcast_ref::<PrimaryBusyDualError>())
+                        .is_some()
+            }
+            _ => false,
+        }
+    }
+}
+
 impl fmt::Display for JournalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -4103,18 +4141,22 @@ fn creation_gate_dual_error(
     primary: JournalError,
     cleanup: JournalError,
 ) -> JournalError {
+    let primary_busy = matches!(&primary, JournalError::Busy { .. });
     let kind = match &primary {
         JournalError::Busy { .. } => io::ErrorKind::WouldBlock,
         JournalError::Io { source, .. } => source.kind(),
         _ => io::ErrorKind::Other,
     };
+    let message = format!("{primary}; creation-gate cleanup also failed: {cleanup}");
+    let source = if primary_busy {
+        io::Error::new(kind, PrimaryBusyDualError { message })
+    } else {
+        io::Error::new(kind, message)
+    };
     JournalError::Io {
-        op: "open journal lock and release creation gate",
+        op: CREATION_GATE_DUAL_OP,
         path: path.display().to_string(),
-        source: io::Error::new(
-            kind,
-            format!("{primary}; creation-gate cleanup also failed: {cleanup}"),
-        ),
+        source,
     }
 }
 
@@ -5008,6 +5050,67 @@ mod tests {
         second.join().unwrap();
         assert!(contention.unwrap());
         T1Journal::open(&path).unwrap();
+
+        let cleanup = || {
+            io_err(
+                "remove journal creation gate",
+                &path,
+                io::Error::new(io::ErrorKind::DirectoryNotEmpty, "blocked"),
+            )
+        };
+        let primary_io = io_err(
+            "lock journal",
+            &path,
+            io::Error::new(io::ErrorKind::WouldBlock, "primary io"),
+        );
+        let dual_io = creation_gate_dual_error(&path, primary_io, cleanup());
+        assert!(
+            !dual_io.is_contention(),
+            "primary Io/WouldBlock is not primary Busy: {dual_io:?}"
+        );
+        match &dual_io {
+            JournalError::Io { op, source, .. } => {
+                assert_eq!(*op, CREATION_GATE_DUAL_OP);
+                assert_eq!(source.kind(), io::ErrorKind::WouldBlock);
+            }
+            other => panic!("dual I/O evidence is preserved: {other:?}"),
+        }
+        let dual_message = dual_io.to_string();
+        assert!(dual_message.contains("primary io"), "{dual_message}");
+        assert!(
+            dual_message.contains("remove journal creation gate"),
+            "{dual_message}"
+        );
+
+        let synthetic = JournalError::Io {
+            op: CREATION_GATE_DUAL_OP,
+            path: path.display().to_string(),
+            source: io::Error::new(io::ErrorKind::WouldBlock, "synthetic"),
+        };
+        assert!(
+            !synthetic.is_contention(),
+            "operation and kind alone do not prove primary Busy: {synthetic:?}"
+        );
+
+        let dual_busy =
+            creation_gate_dual_error(&path, JournalError::Busy { path: path.clone() }, cleanup());
+        assert!(dual_busy.is_contention());
+        match &dual_busy {
+            JournalError::Io { op, source, .. } => {
+                assert_eq!(*op, CREATION_GATE_DUAL_OP);
+                assert_eq!(source.kind(), io::ErrorKind::WouldBlock);
+            }
+            other => panic!("dual Busy evidence is preserved: {other:?}"),
+        }
+        let busy_message = dual_busy.to_string();
+        assert!(
+            busy_message.contains("journal is already in use"),
+            "{busy_message}"
+        );
+        assert!(
+            busy_message.contains("remove journal creation gate"),
+            "{busy_message}"
+        );
     }
 
     #[test]

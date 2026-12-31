@@ -576,13 +576,16 @@ See the [contract and alternatives](engineering-excellence/DECISIONS.md#pusher-r
 
 Run in Bash from the repository root. Keep the project closed in the GUI.
 Use a fresh temporary directory for each run. The recorder refuses to
-overwrite an existing file.
+overwrite an existing file. Run Cargo commands sequentially and do not run
+concurrent benchmarks. These current instructions use two Cargo jobs with
+incremental compilation disabled, matching the §6 baseline runbook.
 
 ```bash
 d=$(mktemp -d)
 r="$d/room"
 e=target/debug/engine-slice
-export CARGO_BUILD_JOBS=3
+export CARGO_BUILD_JOBS=2
+export CARGO_INCREMENTAL=0
 cargo build --locked -p engine-slice
 python3 -X utf8 scripts/verify-foundations.py "$e" >"$d/desktop"
 "$e" --app new "$r"
@@ -619,7 +622,7 @@ a separate process on the main thread. A single libtest worker still
 failed with `No available video device` (exit 101 for each isolated leg).
 
 ```bash
-cargo build --locked -p engine-slice --features test-support --example pusher_device -j 3
+cargo build --locked -p engine-slice --features test-support --example pusher_device -j 2
 cp target/debug/examples/pusher_device /usr/local/lib/lib{vulkan.1,MoltenVK}.dylib "$d/"
 sed 's|../../../lib/libMoltenVK.dylib|./libMoltenVK.dylib|' \
   /usr/local/share/vulkan/icd.d/MoltenVK_icd.json >"$d/MoltenVK_icd.json"
@@ -682,7 +685,9 @@ lacked raw M1 logs and per-texel samples. The reported recovery below has
 no independent physical sign-off. The original failure above remains part
 of the record.
 
-2026-12-31 UTC, Apple M1, debug builds, three Cargo jobs. The baseline
+2026-12-31 UTC, Apple M1, debug builds. The owner-reported rows below used
+three Cargo jobs; they are historical diagnostic evidence, not compliance with
+the §6 two-job baseline runbook or the current reproduction protocol. The baseline
 `b052c84b` (tree `2682b8d892052c671dc532103fa55c4e1d971c8e`) reproduced the
 failure with `pusher_device shadow` above, exit 101. There were 89 failures
 in 152 comparisons, with the same worst texel at (442, 528).
@@ -717,10 +722,12 @@ audio quality remain outside this local run.
 
 The independent review of `5ceaf01b` requested changes. The previous
 correction process was parked at count three with no technical reassessment.
-Local exact-diff review subsequently closed the specified code findings, but
-no owner acceptance or hosted verdict is claimed. The physical 3×10⁻⁷ and
-merge holds remain in force. The earlier hosted CI result applies only to the
-reviewed commit.
+Local exact-diff sessions subsequently reported closure of the earlier specified
+findings in the sealed local review report. That report is custodial local
+evidence, not fresh-root independent integration acceptance; at that review
+point no owner acceptance or hosted verdict was claimed. The physical 3×10⁻⁷
+and merge holds remain in force. The earlier hosted CI result applies only to
+the reviewed commit.
 
 **Push authorization update (2026-12-31 UTC).** The owner authorized committing
 and pushing this branch to `origin` for hosted CI. Exact-head hosted results
@@ -729,15 +736,21 @@ independent physical acceptance and merge holds are unchanged.
 
 The [save and shader decisions](engineering-excellence/DECISIONS.md#pusher-review-corrections)
 cover restoration, reference changes, instanced casters and input guards. The
-independent `engine-persist` creation race is fixed in the same local candidate
-with bounded acquisition and explicit owner-directed manual recovery; final
-stress passed 1,800 parallel and 100 sequential attempts with zero failures.
-See the [creation-gate decision](engineering-excellence/DECISIONS.md#persist-race-creation-gate-and-manual-recovery).
+local candidate addresses the independent `engine-persist` creation race with
+bounded acquisition and explicit owner-directed manual recovery. The sealed
+local stress records report 1,800 parallel and 100 sequential attempts with
+zero failures; they are not a fresh-root reproduction in every review
+environment. A later diagnostic also identified the dual lock/cleanup
+error-contract issue; its selected classifier contract and red/green
+regression are recorded in the
+[creation-gate decision](engineering-excellence/DECISIONS.md#persist-race-creation-gate-and-manual-recovery).
 The following commands use frozen source tree
 `b23fb836b15185142da27997b6c9d105c7359ece`, based on
-`5ceaf01bf74cfe55a1180f8989cca46d87e787f9`, before documentation edits. All
-runs used three Cargo jobs and sequential device legs. Device observations
-are **regenerated local M1 evidence, not owner acceptance**.
+`5ceaf01bf74cfe55a1180f8989cca46d87e787f9`, before documentation edits. These
+regenerated local runs used three Cargo jobs and sequential device legs. They
+are historical diagnostic evidence, **not compliance with the two-job baseline
+runbook or the current reproduction protocol above**. Device observations are
+**regenerated local M1 evidence, not owner acceptance**.
 
 The complete review patch includes
 `crates/engine-renderer/tests/shadow_plane/mod.rs`; a tracked-only diff that
@@ -745,7 +758,11 @@ omits that new module is incomplete. The final source-plus-docs tree, complete
 patch, and fresh-archive reproduction are recorded in the sealed manifest at
 `/Users/willpatpost/.local/state/opencode/pusher-review-candidate/manifest.json`.
 The manifest also records command exits, artifact hashes, failed drivers, and
-custody limitations.
+custody limitations. The Git commit alone does not contain the raw local logs,
+intermediate Git trees, or sealed review report. Independent verification of
+those historical claims requires the sealed package and access to the cited Git
+objects; hosted CI does not substitute for them. The exits below describe the
+historical three-job diagnostic runs only, not resource-protocol compliance.
 
 | Command or workload | Exit | Local result |
 | --- | --- | --- |
@@ -769,17 +786,23 @@ Record the exit code and retain the full log. Each `texel` row contains X, Y,
 pose, CPU bits and GPU bits. Interpret each eight-digit hexadecimal value as
 an IEEE 754 binary32 bit pattern. Compare both poses at each coordinate.
 
-The same command on a logging-only variant of `5ceaf01b` (tree
-`08bc53384e49d62dd8a530643dac3a3f4872bb55`, exit 0) produced bit-identical
-rows for all 152 comparisons. The standalone checker recomputed maximum error
-`2.384185791015625e-07` for both logs and rejected a flipped-bit negative
-control with exit 1. These are new runs; earlier aggregate logs cannot supply
-individual samples retroactively. No tolerance or pinned rest/walk fixture
-changed.
+In the sealed local evidence, the same command on a logging-only variant of
+`5ceaf01b` (tree `08bc53384e49d62dd8a530643dac3a3f4872bb55`, exit 0) produced
+bit-identical rows for all 152 comparisons. The packaged standalone checker
+recomputed maximum error `2.384185791015625e-07` for both logs and rejected a
+flipped-bit negative control with exit 1. These claims require the packaged
+logs, checker, and cited Git object; hosted CI did not independently regenerate
+them. Earlier aggregate logs cannot supply individual samples retroactively.
+No tolerance or pinned rest/walk fixture changed.
 
-Hosted cross-platform CI, subjective listening review, sustained
-thermal/power qualification and independent physical acceptance remain open.
-Only one physical storage device is available, so the second custody copy is
-same-device backup, **not independent failure-domain protection**. Original
-Astra raw-log custody is NOT ASSESSED; the baseline and candidate evidence
-here was regenerated locally.
+For code head `c97f7efe0d0a1d71dd671d7aef63b3d7a80786e6`, hosted `engine-ci`
+run `52901704234` completed successfully with 28/28 checks, including all 25
+required contexts, and PR #363 reported `clean`. That result is hosted CI only,
+not independent source review, physical acceptance, integration acceptance, or
+merge approval. Exact-head results for every later fix or documentation head
+remain tracked by PR #363. Subjective listening review, sustained thermal/power
+qualification and independent physical acceptance remain open. Only one
+physical storage device is available, so the second custody copy is same-device
+backup, **not independent failure-domain protection**. Original Astra raw-log
+custody is NOT ASSESSED; the baseline and candidate evidence here was
+regenerated locally.

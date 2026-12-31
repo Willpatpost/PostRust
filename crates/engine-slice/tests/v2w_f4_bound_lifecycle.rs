@@ -2279,7 +2279,73 @@ fn the_mid_creation_gap_never_surfaces_as_corruption_to_a_competitor() {
         message.contains("remove journal creation gate"),
         "{message}"
     );
+    assert!(
+        !error.is_contention(),
+        "an ordinary lock I/O failure is not contention: {error:?}"
+    );
     assert!(!dual_root.exists());
+
+    // A primary lock-contention failure plus cleanup failure must retain the
+    // typed contention category as well as both messages.
+    let contention_root = dir.bound_journal().with_extension("contention-dual.t1");
+    let mut contention_gate_name = contention_root.file_name().unwrap().to_os_string();
+    contention_gate_name.push(".creating");
+    let contention_gate = contention_root.with_file_name(contention_gate_name);
+    engine_persist::journal::creation_gap_seam::begin_scenario();
+    let contention_root_for_thread = contention_root.clone();
+    let contention_store_for_thread = store.clone();
+    let handle = std::thread::spawn(move || {
+        engine_persist::journal::creation_gap_seam::arm_creator_before_sidecar();
+        let mut medium = LocalFileMedium::open(&contention_store_for_thread).unwrap();
+        engine_persist::reclaim::create_campaign_bound_journal(
+            &mut medium,
+            &contention_root_for_thread,
+            &founding_id,
+        )
+    });
+    engine_persist::journal::creation_gap_seam::wait_creator_parked();
+    let held_lock = engine_persist::journal::open_lock_file(&contention_root).unwrap();
+    std::fs::write(contention_gate.join("blocker"), b"keep").unwrap();
+    engine_persist::journal::creation_gap_seam::release_creator();
+    let error = match handle.join().unwrap() {
+        Err(engine_persist::reclaim::BoundCreationError::Journal(error)) => error,
+        Err(other) => panic!("unexpected contention dual failure: {other:?}"),
+        Ok(_) => panic!("contention dual failure never returns a durable success"),
+    };
+    drop(held_lock);
+    let message = error.to_string();
+    assert!(message.contains("journal is already in use"), "{message}");
+    assert!(
+        message.contains("remove journal creation gate"),
+        "{message}"
+    );
+    match &error {
+        engine_persist::JournalError::Io { op, source, .. } => {
+            assert_eq!(*op, "open journal lock and release creation gate");
+            assert_eq!(source.kind(), std::io::ErrorKind::WouldBlock);
+        }
+        other => panic!("dual failure retains its Io evidence: {other:?}"),
+    }
+    assert!(
+        error.is_contention(),
+        "primary lock contention remains classified: {error:?}"
+    );
+    let unrelated = engine_persist::JournalError::Io {
+        op: "unrelated operation",
+        path: contention_root.display().to_string(),
+        source: std::io::Error::new(std::io::ErrorKind::WouldBlock, "unrelated"),
+    };
+    assert!(!unrelated.is_contention());
+    let synthetic = engine_persist::JournalError::Io {
+        op: "open journal lock and release creation gate",
+        path: contention_root.display().to_string(),
+        source: std::io::Error::new(std::io::ErrorKind::WouldBlock, "synthetic"),
+    };
+    assert!(
+        !synthetic.is_contention(),
+        "operation and kind alone do not prove primary Busy: {synthetic:?}"
+    );
+    assert!(!contention_root.exists());
 }
 
 /// (PERSIST-RACE) The seam-isolation witness (the PERSIST-11
