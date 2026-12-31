@@ -18,6 +18,21 @@ def limit(name):
     return value
 
 
+def target_bytes(target):
+    # CMake can rename a temporary object between du's directory read and
+    # stat. Discard that incomplete measurement. Never accept a partial size.
+    for attempt in range(3):
+        result = subprocess.run(["du", "-sk", target], env=dict(os.environ, LC_ALL="C"),
+                                capture_output=True, text=True)
+        if result.returncode == 0:
+            return int(result.stdout.split()[0]) * 1024
+        errors = result.stderr.splitlines()
+        if (attempt == 2 or not target.is_dir() or not errors
+                or not all(line.endswith(": No such file or directory") for line in errors)):
+            raise SystemExit(result.stderr or "Cannot measure the target directory")
+        print("Retrying target measurement after a file disappeared", file=sys.stderr)
+
+
 def main(command):
     if not command:
         raise SystemExit("Usage: pusher-budget.py COMMAND [ARG ...]")
@@ -44,7 +59,7 @@ def main(command):
 
     def sample(phase, group=None):
         free = shutil.disk_usage(target).free
-        used = int(subprocess.check_output(["du", "-sk", target]).split()[0]) * 1024
+        used = target_bytes(target)
         pressure = None
         if cgroup:
             memory = int((cgroup / "memory.current").read_text())
