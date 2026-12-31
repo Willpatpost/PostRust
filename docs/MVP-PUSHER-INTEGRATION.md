@@ -210,7 +210,10 @@ Do not begin with open-world streaming, a new AAA renderer, or new dependencies.
   `/usr/local/share/vulkan/icd.d/MoltenVK_icd.json`. If it is absent, the script
   records a blocked graphical baseline instead of silently selecting another
   driver. Do not change machine-wide driver registration during this baseline.
-- Change only `POSTRUST_REPO` below to the path of an existing clone on the Mac.
+- Set `POSTRUST_REPO` to the MVP checkout containing the
+  [resource monitor](../scripts/pusher-budget.py). The monitor runs from
+  this checkout even when the baseline predates it. Record its digest.
+  The example Mac stop limits are described under [resource limits](#resource-limits).
   The script creates a fresh detached worktree at `origin/main` and writes all
   evidence outside that worktree.
 
@@ -224,13 +227,18 @@ on macOS.
 #!/usr/bin/env bash
 
 # Change this one line to an existing clone on the Mac.
-export POSTRUST_REPO="$HOME/PostRust"
+export POSTRUST_REPO="$HOME/PostRust-pusher"
 export POSTRUST_BASE="$HOME/postrust-m1-baseline-$(date +%Y%m%d-%H%M%S)"
 export POSTRUST_EVIDENCE="$HOME/postrust-m1-evidence-$(date +%Y%m%d-%H%M%S)"
 export CARGO_BUILD_JOBS=2
 export CARGO_INCREMENTAL=0
 
-mkdir -p "$POSTRUST_EVIDENCE" || exit 1
+mkdir "$POSTRUST_EVIDENCE" || exit 1
+export CARGO_TARGET_DIR="$POSTRUST_EVIDENCE/target"
+mkdir "$CARGO_TARGET_DIR" || exit 1
+export POSTRUST_TARGET_MIB=12288 POSTRUST_FREE_MIB=20480 POSTRUST_MEMORY_MIB=4096
+monitor="$POSTRUST_REPO/scripts/pusher-budget.py"
+shasum -a 256 "$monitor" >"$POSTRUST_EVIDENCE/monitor.sha256" || exit 1
 export POSTRUST_LOG="$POSTRUST_EVIDENCE/commands.log"
 failures=0
 
@@ -242,11 +250,13 @@ run() {
     printf ' %q' "$@"
     printf '\n'
   } | tee -a "$POSTRUST_LOG"
-  "$@" 2>&1 | tee -a "$POSTRUST_LOG"
-  rc=${PIPESTATUS[0]}
+  python3 "$monitor" "$@" 2>&1 | tee -a "$POSTRUST_LOG"
+  codes=("${PIPESTATUS[@]}")
+  rc=${codes[0]}
+  if [ "${codes[1]}" -ne 0 ]; then exit 1; fi
   printf 'EXIT=%d COMMAND=%s\n' "$rc" "$command_name" | tee -a "$POSTRUST_LOG"
   if [ "$rc" -ne 0 ]; then
-    failures=$((failures + 1))
+    exit "$rc"
   fi
   return 0
 }
@@ -305,15 +315,15 @@ run bash scripts/ci-count-gate-selftest.sh
 run cargo build --locked --release -p engine-slice --bin engine-slice --example night_market
 
 # Deterministic headless checks do not require a graphical driver.
-run target/release/engine-slice --fingerprint-selftest
-run target/release/engine-slice --sim --ticks 300
+run "$CARGO_TARGET_DIR/release/engine-slice" --fingerprint-selftest
+run "$CARGO_TARGET_DIR/release/engine-slice" --sim --ticks 300
 
 # Graphical checks require the documented MoltenVK ICD.
 export VK_DRIVER_FILES=/usr/local/share/vulkan/icd.d/MoltenVK_icd.json
 if [ -f "$VK_DRIVER_FILES" ]; then
   run printenv VK_DRIVER_FILES
   run cargo test --locked --release -p engine-slice --example night_market
-  market=target/release/examples/night_market
+  market="$CARGO_TARGET_DIR/release/examples/night_market"
   run /usr/bin/time -l "$market" --marquee --compact-road --cull --smooth --check-rain "$POSTRUST_EVIDENCE/captures"
   run /usr/bin/time -l "$market" --marquee --compact-road --cull --smooth --bench-rain
   run /usr/bin/time -l "$market" --marquee --compact-road --cull --smooth --bench-rain-4k
@@ -326,7 +336,7 @@ fi
 # run sudo powermetrics --samplers cpu_power,gpu_power -n 1 -i 1000
 
 run git status --short --branch --untracked-files=all
-run du -sh "$POSTRUST_BASE" "$POSTRUST_EVIDENCE"
+run du -sh "$POSTRUST_BASE" "$POSTRUST_EVIDENCE" "$CARGO_TARGET_DIR"
 printf '\nBASELINE_FAILURES=%d\nEVIDENCE_DIR=%s\nBASELINE_WORKTREE=%s\n' \
   "$failures" "$POSTRUST_EVIDENCE" "$POSTRUST_BASE" | tee -a "$POSTRUST_LOG"
 exit "$failures"
@@ -343,7 +353,7 @@ The first small renderer-tooling ticket should add a verified
 assertion and tests. Only after that lands should the native-panel command be:
 
 ```bash
-/usr/bin/time -l target/release/examples/night_market \
+/usr/bin/time -l "$CARGO_TARGET_DIR/release/examples/night_market" \
   --marquee --compact-road --cull --smooth --bench-rain-size 2560 1600
 ```
 
@@ -354,7 +364,8 @@ the baseline binary.
 
 Return the complete evidence directory, especially:
 
-- `commands.log` with every command and exit status.
+- `commands.log` with every command and exit status, `monitor.sha256` and
+  `resources.jsonl`. Exclude the generated target directory from the archive.
 - Hardware/display and driver identity.
 - Build, test, docs, dependency, and count-gate results.
 - Fingerprint and simulation results.
@@ -572,34 +583,89 @@ key repeats the starting pose. This preserves the renderer's fixed
 palette and prevents a different mesh being silently substituted.
 See the [contract and alternatives](engineering-excellence/DECISIONS.md#pusher-room-contract).
 
-### Reproduce from the command line
+### Resource limits
 
-Run in Bash from the repository root. Keep the project closed in the GUI.
-Use a fresh temporary directory for each run. The recorder refuses to
-overwrite an existing file. Run Cargo commands sequentially and do not run
-concurrent benchmarks. These current instructions use two Cargo jobs with
-incremental compilation disabled, matching the §6 baseline runbook.
+Run the following blocks in one Bash shell from a clean MVP checkout.
+Use a new directory on the home volume for every run. Keep the project
+closed in the GUI. Run one workload at a time, with two Cargo jobs,
+incremental compilation disabled and no concurrent benchmarks.
+
+**Linux pod.** Confirm the mount and available space with
+`findmnt -T "$HOME"` and `df -h "$HOME"`. Stop if home is not the assigned
+persistent volume. Export the following positive integer limits in MiB
+from the current pod allocation and its stop rules. Leave room for
+logs, other processes, filesystem growth and the sampling interval.
+Do not proceed without the assigned budget or substitute Mac limits.
+
+- `POSTRUST_TARGET_MIB` is the dedicated target allocation.
+- `POSTRUST_FREE_MIB` is the minimum remaining space on the volume.
+- `POSTRUST_MEMORY_MIB` is the stop level for total cgroup memory, below
+  the effective limit including any tighter ancestor or operating rule.
+- Set `POSTRUST_CGROUP` to the calling process's cgroup v2 directory.
+  Verify `/proc/self/cgroup`, `memory.current`, `memory.max` and membership
+  before starting. Use the pod for build, test and replay checks only.
+
+**Mac.** The example below uses local diagnostic stops of 12 GiB for the
+target, 20 GiB free space, 4 GiB process-group RSS and 10% system free
+memory. These settings do not establish performance or acceptance budgets.
+
+[The monitor](../scripts/pusher-budget.py) records actual target usage,
+volume space and memory before launch, during execution at roughly one-second
+intervals and after exit. A reached ceiling or floor stops the command
+group and fails the run. Sampling cannot enforce a hard quota or capture
+every transient peak. Preserve the log on a stop and reassess the allocation
+before retrying. Use only a disposable project for these runs.
 
 ```bash
-d=$(mktemp -d)
+set -euo pipefail
+if [ "$(uname -s)" = Darwin ]; then
+  export POSTRUST_TARGET_MIB=12288 POSTRUST_FREE_MIB=20480 POSTRUST_MEMORY_MIB=4096
+else
+  : "${POSTRUST_TARGET_MIB:?}" "${POSTRUST_FREE_MIB:?}" "${POSTRUST_MEMORY_MIB:?}" "${POSTRUST_CGROUP:?}"
+fi
+test -z "$(git status --porcelain)"
+d=$(mktemp -d "$HOME/postrust-pusher.XXXXXXXX")
+export CARGO_TARGET_DIR="$d/target" CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0
+mkdir "$CARGO_TARGET_DIR"
+git rev-parse HEAD 'HEAD^{tree}' | tee "$d/source"
+printf 'Evidence directory %s\n' "$d"
+pusher_run() { python3 scripts/pusher-budget.py "$@"; }
+```
+
+For the creation race, retain the raw output alongside `source` and
+`resources.jsonl`. The test-only seams must be enabled.
+
+```bash
+pusher_run cargo test --locked -p engine-persist --lib \
+  journal::tests::contended_writer_returns_busy_then_reopens_after_release \
+  -- --exact --nocapture 2>&1 | tee "$d/writer.log"
+pusher_run cargo test --locked -p engine-slice --no-default-features \
+  --features sqlite,crash-test-seams,test-support --test v2w_f4_bound_lifecycle \
+  -- --test-threads=2 --nocapture 2>&1 | tee "$d/lifecycle.log"
+```
+
+### Reproduce from the command line
+
+Use the [resource setup](#resource-limits) above. The recorder refuses to
+overwrite an existing file. Keep the same shell for both builds.
+
+```bash
 r="$d/room"
-e=target/debug/engine-slice
-export CARGO_BUILD_JOBS=2
-export CARGO_INCREMENTAL=0
-cargo build --locked -p engine-slice
-python3 -X utf8 scripts/verify-foundations.py "$e" >"$d/desktop"
-"$e" --app new "$r"
-"$e" --app add-box "$r" Player 0 0 2.5
-"$e" --app import-pusher "$r" 2 sample/pusher.glb
-"$e" --app collider "$r" 2
-"$e" --app objects "$r"
-"$e" --app pusher-record "$r" 1 "$d/default.trace"
-"$e" --app pusher-verify "$r" 1 "$d/default.trace"
-cargo build --locked -p engine-slice --no-default-features --features sqlite
-python3 -X utf8 scripts/verify-foundations.py "$e" >"$d/headless"
+e="$CARGO_TARGET_DIR/debug/engine-slice"
+pusher_run cargo build --locked -p engine-slice
+pusher_run python3 -X utf8 scripts/verify-foundations.py "$e" >"$d/desktop"
+pusher_run "$e" --app new "$r"
+pusher_run "$e" --app add-box "$r" Player 0 0 2.5
+pusher_run "$e" --app import-pusher "$r" 2 sample/pusher.glb
+pusher_run "$e" --app collider "$r" 2
+pusher_run "$e" --app objects "$r"
+pusher_run "$e" --app pusher-record "$r" 1 "$d/default.trace"
+pusher_run "$e" --app pusher-verify "$r" 1 "$d/default.trace"
+pusher_run cargo build --locked -p engine-slice --no-default-features --features sqlite
+pusher_run python3 -X utf8 scripts/verify-foundations.py "$e" >"$d/headless"
 cmp "$d/headless" "$d/desktop"
-"$e" --app pusher-verify "$r" 1 "$d/default.trace"
-"$e" --app pusher-record "$r" 1 "$d/headless.trace"
+pusher_run "$e" --app pusher-verify "$r" 1 "$d/default.trace"
+pusher_run "$e" --app pusher-record "$r" 1 "$d/headless.trace"
 cmp "$d/default.trace" "$d/headless.trace"
 shasum -a 256 "$d/"*.trace
 ```
@@ -622,20 +688,20 @@ a separate process on the main thread. A single libtest worker still
 failed with `No available video device` (exit 101 for each isolated leg).
 
 ```bash
-cargo build --locked -p engine-slice --features test-support --example pusher_device -j 2
-cp target/debug/examples/pusher_device /usr/local/lib/lib{vulkan.1,MoltenVK}.dylib "$d/"
+pusher_run cargo build --locked -p engine-slice --features test-support --example pusher_device
+cp "$CARGO_TARGET_DIR/debug/examples/pusher_device" /usr/local/lib/lib{vulkan.1,MoltenVK}.dylib "$d/"
 sed 's|../../../lib/libMoltenVK.dylib|./libMoltenVK.dylib|' \
   /usr/local/share/vulkan/icd.d/MoltenVK_icd.json >"$d/MoltenVK_icd.json"
 export VK_DRIVER_FILES="$d/MoltenVK_icd.json"
-"$d/pusher_device" room "$r" "$d/captures"
-"$d/pusher_device" color
-"$d/pusher_device" shadow
-"$d/pusher_device" populated-shadow
+pusher_run "$d/pusher_device" room "$r" "$d/captures"
+pusher_run "$d/pusher_device" color
+pusher_run "$d/pusher_device" shadow
+pusher_run "$d/pusher_device" populated-shadow
 ```
 
 To open the interactive editor with those same libraries, rebuild the
-desktop binary using `cargo build --locked -p engine-slice`, then run
-`cp target/debug/engine-slice "$d/"` and `"$d/engine-slice" --app` in the
+desktop binary using `pusher_run cargo build --locked -p engine-slice`, then run
+`cp "$e" "$d/"` and `"$d/engine-slice" --app` in the
 same shell. Open the project at `$r` after the room leg exits.
 
 The room leg opens a saved project with the first object as the crate,
@@ -741,8 +807,8 @@ bounded acquisition and explicit owner-directed manual recovery. The sealed
 local stress records report 1,800 parallel and 100 sequential attempts with
 zero failures; they are not a fresh-root reproduction in every review
 environment. A later diagnostic also identified the dual lock/cleanup
-error-contract issue; its selected classifier contract and red/green
-regression are recorded in the
+error-contract issue. See the revised error chain, public bootstrap and
+evidence limits in the
 [creation-gate decision](engineering-excellence/DECISIONS.md#persist-race-creation-gate-and-manual-recovery).
 The following commands use frozen source tree
 `b23fb836b15185142da27997b6c9d105c7359ece`, based on
@@ -781,7 +847,7 @@ historical three-job diagnostic runs only, not resource-protocol compliance.
 | `bash scripts/ci-count-gate-selftest.sh` and `bash scripts/ci-docs-gate.sh` | 0 each | Count inventory and documentation checks passed. |
 
 To retain per-texel evidence, use the [M1 setup](#m1-checks) and run
-`POSTRUST_SHADOW_TEXELS=1 "$d/pusher_device" shadow >"$d/shadow.log" 2>&1`.
+`POSTRUST_SHADOW_TEXELS=1 pusher_run "$d/pusher_device" shadow >"$d/shadow.log" 2>&1`.
 Record the exit code and retain the full log. Each `texel` row contains X, Y,
 pose, CPU bits and GPU bits. Interpret each eight-digit hexadecimal value as
 an IEEE 754 binary32 bit pattern. Compare both poses at each coordinate.

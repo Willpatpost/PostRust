@@ -45,7 +45,16 @@ Based on `0c7e6c72ac710c649bb766569095e48bc15e4556` (`origin/main` at branch
 creation). [The MVP plan](../MVP-PUSHER-INTEGRATION.md) records the pusher
 walking skeleton, renderer correctness work, subsystem MVP order, orchestrator
 rules, and M1 baseline runbook. Branch: `mvp/pusher-integration`. Status:
-**Code head `c97f7efe` pushed; hosted CI 28/28 success. Independent physical acceptance and merge remain on hold.**
+**Independent physical acceptance and merge remain on hold.** The
+[follow-up to `55b05b2c`](DECISIONS.md#public-bootstrap-and-the-error-contract)
+protects the crossing's pre-binding read, shares the creation deadline
+and preserves the primary journal failure through the standard error
+chain. The [resource runbook](../MVP-PUSHER-INTEGRATION.md#resource-limits)
+separates Mac settings from the pod allocation. The owner authorized
+committing and pushing these corrections for CI. The latest prior
+[hosted run](https://github.com/Willpatpost/PostRust/actions/runs/53012495181)
+succeeded on `55b05b2c` only. Follow PR #363 for the new head.
+
 The [room and evidence](../MVP-PUSHER-INTEGRATION.md#9-play-the-pusher-room)
 cover the bounded GLB importer (`14bebff7`), collider assignment, Play,
 impact and replay (`74508238`), native device legs (`b188539e`) and saved

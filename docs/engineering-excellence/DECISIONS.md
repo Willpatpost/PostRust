@@ -12408,66 +12408,98 @@ physical acceptance and merge remain on hold. Tested source tree:
 
 ## PERSIST-RACE creation gate and manual recovery
 
-2026-12-31, on `mvp/pusher-integration`. The owner authorized a local fix for
-an independent bootstrap race found during sidecar-driven heavy-G1 evidence
-collection; no commit, push, or merge is authorized by this record.
+The owner authorized the bootstrap repair, subsequent review corrections
+and branch push for CI. Independent physical acceptance at `3e-7` and
+merge remain separate holds.
 
-**Authorization update (2026-12-31 UTC).** The owner subsequently authorized
-committing and pushing `mvp/pusher-integration` to `origin` to run hosted CI.
-That supersedes only this record's earlier no-push restriction; independent
-physical acceptance and merge remain separate holds.
+### Creation ownership and recovery
 
-**Finding.** `open_bound_creating_at` snapshotted sidecar existence before
-acquiring the sidecar lock. A competitor could observe the new sidecar before
-its creator locked it, win the lock, and reject the absent data file as prior
-journal life. Parallel stress reproduced the failure; sequential controls and
-isolated retries did not disprove it. The defect is in committed
-`engine-persist`, not in the Pusher editor/shader changes.
+Reading sidecar existence before acquiring the lock let another creator
+observe the new sidecar, win the lock and mistake an absent data file for
+lost history. Moving the read after locking would count the caller's own
+new sidecar as prior life. Automatic stale-gate deletion raced live owners
+and could bypass the acquisition deadline. Keep manual recovery.
 
-**Options considered.** Merely moving the existence read after `open_lock_file`
-would mistake this call's own new sidecar for prior life. Automatic stale-gate
-removal based on data-file existence was also rejected after stress produced
-`remove_dir NotFound`, live-gate deletion/ABA, and a retry path that could bypass
-the deadline. Atomic ownership-checked cleanup would require a new locking
-primitive and cross-platform proof, so it was not adopted.
+1. Acquire the atomic `.creating` directory before the prior-life snapshot.
+   The pre-sidecar seam parks here. The owner creates and locks the sidecar
+   **while the gate is held**. Competing creators wait outside the gate.
+2. Release the gate after taking the sidecar and before any data-file
+   work. A removal failure cannot obscure a durable journal success.
+   The sidecar serializes initialization, and the existing parent sync
+   sequence stays intact. The post-create seam parks with an empty data
+   file and the sidecar locked.
+3. Bound creation uses one two-second wait budget across gate and sidecar.
+   Earlier code restarted the budget at the second lock. Ordinary opens
+   and the public residue check have their own lock acquisitions. The
+   budget limits waiting for contention, not filesystem I/O or the entire
+   bootstrap call.
+4. A stale gate returns `Busy` naming the gate. Only after confirming all
+   creators are quiescent may the owner explicitly remove the stale gate
+   and retry ordinary adoption or refusal. Preserve the journal and
+   sidecar. Never automatically delete a gate or repair ambiguous bytes.
 
-**Selected protocol.**
+### Public bootstrap and the error contract
 
-1. Acquire an atomic `create_dir` creation gate before the sidecar existence
-   snapshot or lock-file creation.
-2. Release that gate immediately after sidecar lock acquisition and before any
-   data-file work. The existing sidecar lock then serializes data creation and
-   admission, so cleanup cannot make a durable journal success ambiguous.
-3. Use one bounded timeout on every acquisition path. Stale gates are never
-   removed automatically and return `Busy` naming the gate.
-4. After confirming quiescence, an owner may explicitly remove the stale gate
-   and retry ordinary adoption or refusal on the preserved bytes. Complete
-   journals therefore remain recoverable without automatic deletion or any
-   journal-byte rewrite.
-5. Report lock and cleanup failures together when both occur. Cleanup happens
-   before data-file work, and gate namespace operations are not durability
-   evidence; the journal's existing parent-sync sequence is unchanged.
-6. Keep independent pre-sidecar and post-data-create/header seam arms. The
-   original scenario still proves an existing zero-byte data file with the
-   header unpublished; the new scenario proves no sidecar is visible before
-   gate release.
+At `55b05b2c`, the public crossing read existing pre-binding residue before
+the serialized creation operation. A live creator could be misreported as
+`journal-root/residue-empty`. The crossing now locks the existing root's
+sidecar before classifying bytes. A timeout reports `JournalError::Busy`.
+If the campaign head advanced during that wait, return
+`MediumError::Contention` so a retry reads current authority. The check
+drops the guard before normal creation, which independently verifies
+authority and locks the journal. Taking this lock for a missing data file
+would itself manufacture prior-life evidence. An existing file can acquire
+a sidecar during inspection. Genuine empty, torn, mismatched and populated
+residue still refuses, with the data bytes preserved. A founding-only
+chain without journal evidence still cannot create a new root.
 
-The deterministic battery covers the original race, gate contention, stale
-complete and empty roots, cleanup failure before data creation, and simultaneous
-lock/cleanup failure. Sealed local parallel and sequential stress records are
-retained with the candidate's regenerated evidence manifest.
+For a combined failure, the test holds the sidecar, makes the gate
+nonempty and releases the parked creator. Lock acquisition times out
+before gate cleanup fails. Returning only `Busy` would lose the cleanup
+error. Treating every `WouldBlock` as contention misclassifies ordinary
+I/O. The public helper added in `55b05b2c` was unnecessary for the two
+changed callers. Publication and recovery only acquire ordinary locks,
+so both again match `Busy` directly.
 
-**Dual-failure error contract (2026-12-31 follow-up).** A focused reproduction
-held the sidecar lock until `open_lock_file` returned `Busy`, then made the
-creation gate nonempty so release also failed. Returning `Busy` alone would
-discard the cleanup evidence; adding an enum variant would change the public
-API shape. The selected contract keeps `JournalError::Io` for the dual failure,
-with the dedicated operation name and `WouldBlock` when the primary was `Busy`.
-`JournalError::is_contention()` recognizes `Busy` and only that operation when
-its source also carries a private primary-`Busy` marker; operation and kind
-alone are insufficient. Both contention consumers use the classifier. Primary
-`Io/WouldBlock`, a synthetic dedicated-operation `WouldBlock`, and unrelated
-I/O remain non-contention. No enum shape, wire format, or journal-byte behavior
-changes. The regressions assert provenance, variant, source kind, classifier
-result, and both messages. Scenario-level red reproductions exited 101 before
-each correction; the updated scenarios exited 0 afterward.
+Keep the outer `JournalError::Io`, operation, primary I/O kind and both
+messages. Its private payload owns both errors and exposes the actual
+primary `JournalError` through the standard error chain. The tests check
+that primary variant and path, including the real dual failure, ordinary
+I/O and synthetic `WouldBlock` controls. No new public method, enum
+variant, dependency or on-disk format is needed.
+
+### Reproduction evidence
+
+The historical reports of three red/green pairs (exits 101 and 0)
+have local logs but no individual source-tree IDs. Those historical
+runs are not independently reproducible from this commit. The earlier
+sealed stress results predate the public bootstrap correction.
+
+For the new regression, use the [resource setup](../MVP-PUSHER-INTEGRATION.md#resource-limits).
+The external review bundle includes the test-only patch against
+`55b05b2ce210f68645338f704b3e2cd0a3cb7c49`, command records and raw logs.
+The following focused invocation exited 101 with `residue-empty` on
+test-only tree `a35e95a06ca6852bbf8cbc17eb73a6f60f7b95dc` and 0 on
+initial correction tree `1e10178430845d0322679f25b6714b67b3e95b1b`.
+
+```bash
+pusher_run cargo test --locked -p engine-slice --no-default-features \
+  --features sqlite,crash-test-seams,test-support --test v2w_f4_bound_lifecycle \
+  the_mid_creation_gap_never_surfaces_as_corruption_to_a_competitor -- --exact --nocapture
+```
+
+Final Rust tree `162387aee21ec2302c17e0469d909e616a1f4684` also exercises a
+writer publishing during the wait. Local macOS arm64 runs used two Cargo
+jobs, disabled incremental compilation and a dedicated home target.
+
+| Command | Exit | Observation |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | 0 | Formatting passed |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | 0 | Strict workspace check passed |
+| `cargo clippy --locked -p engine-slice --features crash-test-seams,test-support --test v2w_f4_bound_lifecycle -- -D warnings` | 0 | Test seam check passed |
+| `cargo test --locked -p engine-slice --no-default-features --features sqlite,crash-test-seams,test-support --test v2w_f4_bound_lifecycle -- --test-threads=2 --nocapture` | 0 | 20 passed |
+| `bash probe.sh` from the evidence bundle with the headless test libraries | 0 | Both parked creator cases returned Busy, retries succeeded |
+| `bash deadline.sh libengine_persist-208f39f1011dc769.rlib` from the same bundle | 0 | 1.2 s gate hold followed by sidecar contention returned Busy after 2.002 s |
+| `cargo test --locked -p engine-persist --lib -- --test-threads=2` | 0 | 740 passed, 0 ignored |
+| `cargo test --locked -p engine-slice --lib -- --test-threads=2` | 0 | 840 passed, 3 ignored |
+| `cargo test --locked -p engine-slice --features crash-test-seams,test-support --test v2w_f4_bound_lifecycle -- --test-threads=2` | 0 | 20 passed, 0 ignored |

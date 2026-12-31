@@ -9,6 +9,7 @@ also preserves the historical setup and orchestration instructions.
 
 | Question | Record |
 | --- | --- |
+| How does journal creation handle contention or an abandoned gate? | [Bootstrap and recovery](DECISIONS.md#persist-race-creation-gate-and-manual-recovery) and [resource limits for reproduction](../MVP-PUSHER-INTEGRATION.md#resource-limits) |
 | How do I play the Pusher room and reproduce the M1 checks? | [Controls, replay and the M1 acceptance hold](../MVP-PUSHER-INTEGRATION.md#9-play-the-pusher-room) |
 | How do I inspect the street lights, walk collision and 4K frame times? | [Marquee street](DECISIONS.md#marquee-street) |
 | How does bloom handle thin lights and odd-sized windows? | [Coverage filter and GPU timings](DECISIONS.md#coverage-bloom) |
