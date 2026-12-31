@@ -19,11 +19,19 @@
 
 // @core:light_matrix
 
+// @core:shadow_plane
+
 @vertex
 fn vs_main(@location(0) pos: vec3<f32>,
            @location(1) normal: vec3<f32>,
            @location(2) uv: vec2<f32>)
     -> @builtin(position) vec4<f32> {
+    return plane_position(vec4<f32>(pos, 1.0), normal);
+}
+
+// The dynamic world layer has colors in place of surface normals.
+@vertex
+fn vs_world(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
     return light.light_view_proj * vec4<f32>(pos, 1.0);
 }
 

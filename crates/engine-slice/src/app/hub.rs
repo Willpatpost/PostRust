@@ -1414,6 +1414,10 @@ impl Hub {
             self.error = Some("Select an object to duplicate.".to_owned());
             return;
         };
+        if let Err(why) = state.check_duplicate_preview(id, MAX_PREVIEW_VERTICES) {
+            self.error = Some(why);
+            return;
+        }
         // The copy spawns beside its source (a fixed diagonal offset
         // — exact f32 addition, so the copy is VISIBLY distinct and
         // pickable beside the original, never an unpickable

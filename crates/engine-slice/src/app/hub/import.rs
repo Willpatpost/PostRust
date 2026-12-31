@@ -18,9 +18,13 @@ impl Hub {
             self.error = Some("Finish editing and select artwork first.".into());
             return;
         }
+        let Some(id) = state.outliner.selected() else {
+            self.error = Some("Select artwork first.".into());
+            return;
+        };
         self.error = state
             .service
-            .assign_collider(state.edit.held())
+            .assign_collider(id)
             .err()
             .map(|e| e.to_string());
     }
@@ -116,10 +120,6 @@ impl Hub {
                 return;
             }
         };
-        let target = state
-            .outliner
-            .selected()
-            .or_else(|| state.service.objects().first().map(|object| object.id));
         if state.importing_pusher {
             let result = state
                 .outliner
@@ -141,17 +141,6 @@ impl Hub {
             self.error = None;
             return;
         }
-        if target
-            .and_then(|id| state.service.object_with(id))
-            .is_some_and(|o| {
-                o.play_geometry(state.service.document()) == crate::app::PlayGeometry::SkinnedMesh
-                    || o.assets.iter().any(|a| a.kind == AssetKind::Collider)
-            })
-        {
-            self.error = Some("Choose a separate object for the static mesh.".into());
-            self.refocus_path_field();
-            return;
-        }
         let (candidate, envelope) = match gltf::import_for_store(&source) {
             Ok((program, envelope)) => (expanded_vertices(&program), envelope),
             Err(refusal) => {
@@ -160,11 +149,14 @@ impl Hub {
                 return;
             }
         };
-        if let Err(refusal) = state.check_import_preview(&envelope, candidate, limit) {
-            self.error = Some(format!("Import the mesh. {refusal}"));
-            self.refocus_path_field();
-            return;
-        }
+        let target = match state.check_import_preview(&envelope, candidate, limit) {
+            Ok(target) => target,
+            Err(refusal) => {
+                self.error = Some(format!("Import the mesh. {refusal}"));
+                self.refocus_path_field();
+                return;
+            }
+        };
         let reference = match state
             .service
             .register_asset(AssetKind::StaticMesh, envelope)
@@ -176,21 +168,11 @@ impl Hub {
                 return;
             }
         };
-        // P0-EDITOR-2 (the owner's finding 4): the attach addresses
-        // the SELECTION — the outliner's stable id, falling back to
-        // the document's first object when nothing is selected (the
-        // D2 compatibility view's own target, the M5 flow's born
-        // crate; the empty scene takes the service's explicit
-        // refusal at the door).
-        let attach = match target {
-            Some(target) => state.service.attach_asset(target, reference),
-            None => Err(crate::app::ServiceError::Refusal(
-                "the empty scene holds no object to reference assets on — create an \
-                 object first"
-                    .to_owned(),
-            )),
-        };
-        if let Err(error) = attach {
+        // Exact repairs need only the verified store publication, even
+        // when the target inherits its reference from a definition.
+        if let Some(id) = target
+            && let Err(error) = state.service.attach_asset(id, reference)
+        {
             self.error = Some(format!("Attach the mesh reference. {error}"));
             self.refocus_path_field();
             return;

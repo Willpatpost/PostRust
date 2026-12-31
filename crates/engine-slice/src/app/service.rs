@@ -675,6 +675,13 @@ impl ProjectService {
         Ok(outcome)
     }
 
+    /// An accepted new attachment forks history even though it creates
+    /// no undo step. Restoring the old branch could add a second player.
+    #[cfg(feature = "presentation")]
+    pub(super) fn asset_attached(&mut self) {
+        self.ops.clear_redo();
+    }
+
     /// A directly saved translation is the same revision-level undo
     /// fact as an edit-driven one: the journal is the history, so the
     /// in-session stack must see the transition immediately rather

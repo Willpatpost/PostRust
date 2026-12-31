@@ -8,14 +8,15 @@ use super::{
 };
 use crate::app::{
     play::PlaySession,
-    scene::{AssetKind, PlayCollisionRole, play_collision_role, triples_bit_identical},
+    scene::{AssetKind, AssetRef, PlayCollisionRole, play_collision_role, triples_bit_identical},
     viewport,
 };
-use engine_persist::hash::hash_object;
+use engine_persist::hash::{Hash, hash_object};
 use engine_renderer::{
     DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, SceneFrame, SceneProgram,
     scene::SceneVertex,
 };
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::f32::consts::FRAC_PI_3;
 impl ProjectScreen {
     /// M5: the composed scene program when the composition is
@@ -54,22 +55,21 @@ impl ProjectScreen {
         // mesh still places exactly as the M5 single-mesh form did.
         let mut placements = Vec::new();
         for object in self.service.objects() {
-            if object.play_geometry(self.service.document())
-                == crate::app::PlayGeometry::SkinnedMesh
-            {
-                match super::pusher_view::ready_pose(&self.service, object) {
-                    Ok(block) if self.composition.player.is_none() => {
-                        self.composition.player = Some((object.id, block))
+            let assets = object_references(&self.service, object);
+            let mut skins = assets.iter().filter(|r| r.kind == AssetKind::SkinnedMesh);
+            if let Some(skin) = skins.next() {
+                if skins.next().is_some() || self.composition.player.is_some() {
+                    self.refusal = Some("Only one Pusher can be displayed.".into());
+                } else {
+                    match super::pusher_view::ready_pose(&self.service, skin) {
+                        Ok(block) => self.composition.player = Some((object.id, block)),
+                        Err(e) => self.refusal = Some(e),
                     }
-                    Ok(_) => self.refusal = Some("Only one Pusher can be displayed.".into()),
-                    Err(e) => self.refusal = Some(e),
                 }
-                continue;
             }
-            let references: Vec<_> =
-                static_mesh_references(&object_references(&self.service, object))
-                    .copied()
-                    .collect();
+            // Legacy objects can combine static art and a skin. Collision
+            // eligibility is independent of the two preview pipelines.
+            let references: Vec<_> = static_mesh_references(&assets).copied().collect();
             if references.is_empty() {
                 continue;
             }
@@ -177,47 +177,95 @@ impl ProjectScreen {
         Some((object.translation, object.rotation, object.scale))
     }
 
+    /// Return the object to attach to, or None for a store-only repair.
+    /// Preserve the original static import fallback to the first object.
     pub(super) fn check_import_preview(
         &self,
         envelope: &[u8],
         candidate_vertices: usize,
         limit: usize,
+    ) -> Result<Option<u64>, String> {
+        let target = match self.outliner.selected() {
+            Some(id) => self.service.object_with(id).ok_or("unknown mesh target")?,
+            None => self.service.objects().first().ok_or(
+                "the empty scene holds no object to reference assets on — create an object first",
+            )?,
+        };
+        let candidate = AssetRef {
+            hash: hash_object(envelope),
+            kind: AssetKind::StaticMesh,
+        };
+        let assets = object_references(&self.service, target);
+        if assets.contains(&candidate) {
+            // No new placement. Other missing files must not prevent repair.
+            checked_preview_vertices(viewport::ROOM_VERTICES, candidate_vertices, limit)?;
+            return Ok(None);
+        }
+        if assets
+            .iter()
+            .any(|r| matches!(r.kind, AssetKind::Collider | AssetKind::SkinnedMesh))
+        {
+            return Err("Choose a separate object for the static mesh.".into());
+        }
+        self.check_placement_budget(
+            &[candidate],
+            Some((candidate.hash, candidate_vertices)),
+            limit,
+        )?;
+        Ok(Some(target.id))
+    }
+
+    pub(super) fn check_duplicate_preview(&self, id: u64, limit: usize) -> Result<(), String> {
+        let object = self
+            .service
+            .object_with(id)
+            .ok_or("unknown duplicate target")?;
+        let assets = object_references(&self.service, object);
+        if static_mesh_references(&assets).next().is_none() {
+            return Ok(());
+        }
+        self.check_placement_budget(&assets, None, limit)
+    }
+
+    fn check_placement_budget(
+        &self,
+        additional: &[AssetRef],
+        imported: Option<(Hash, usize)>,
+        limit: usize,
     ) -> Result<(), String> {
-        // The budget covers the whole document, not the first-object
-        // compatibility view. The table is ordered by the full `(hash, kind)`
-        // identity, including equal hashes admitted to different pipelines.
-        let references = self.service.document().asset_table();
-        if static_mesh_references(&references).next().is_none() {
-            checked_preview_vertices(viewport::ROOM_VERTICES, candidate_vertices, limit)?;
+        let cached = self
+            .composition
+            .placed_vertices
+            .filter(|_| !self.composition.stale);
+        if let (Some(current), Some((_, vertices))) = (cached, imported) {
+            checked_preview_vertices(current, vertices, limit)?;
             return Ok(());
         }
-        let candidate = hash_object(envelope);
-        let candidate_kind = AssetKind::StaticMesh.discriminant();
-        // Restoring existing content changes no scene references. Validate
-        // the individual mesh here and the complete preview at composition.
-        if references
-            .binary_search_by(|reference| {
-                reference
-                    .hash
-                    .cmp(&candidate)
-                    .then_with(|| reference.kind.discriminant().cmp(&candidate_kind))
-            })
-            .is_ok()
-        {
-            checked_preview_vertices(viewport::ROOM_VERTICES, candidate_vertices, limit)?;
-            return Ok(());
+        let mut total = cached.unwrap_or(viewport::ROOM_VERTICES);
+        let mut counts = BTreeMap::<Hash, usize>::new();
+        if let Some((hash, vertices)) = imported {
+            counts.insert(hash, vertices);
         }
-        if !self.composition.stale
-            && let Some(current) = self.composition.placed_vertices
-        {
-            checked_preview_vertices(current, candidate_vertices, limit)?;
-            return Ok(());
-        }
-        let mut total =
-            checked_preview_vertices(viewport::ROOM_VERTICES, candidate_vertices, limit)?;
-        for reference in static_mesh_references(&references) {
-            let mesh = read_placed_mesh(&self.service, reference)?;
-            total = checked_preview_vertices(total, expanded_vertices(&mesh), limit)?;
+        // Charge each placement in composition order, decoding shared
+        // content just once. An import already decoded its own source.
+        let mut charge = |assets: &[AssetRef]| -> Result<(), String> {
+            for reference in static_mesh_references(assets) {
+                let count = match counts.entry(reference.hash) {
+                    Entry::Occupied(entry) => *entry.get(),
+                    Entry::Vacant(entry) => {
+                        let mesh = read_placed_mesh(&self.service, reference)?;
+                        *entry.insert(expanded_vertices(&mesh))
+                    }
+                };
+                total = checked_preview_vertices(total, count, limit)?;
+            }
+            Ok(())
+        };
+        charge(additional)?;
+        if cached.is_none() {
+            for object in self.service.objects() {
+                charge(&object_references(&self.service, object))?;
+            }
         }
         Ok(())
     }

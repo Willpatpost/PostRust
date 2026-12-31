@@ -8,6 +8,8 @@ use crate::admitted_skin::{check_pusher_mesh, decode_skin_source, pusher_mesh, p
 use engine_animation::gltf_skin::{PoseBlock, SkinAsset, SkinEvalScratch};
 use engine_core::dynamics::{ContactOther, DynamicsWorld};
 
+pub(super) const SINGLE_PLAYER: &str = "only one Pusher may be placed in the room";
+
 fn collider(geometry: PlayGeometry) -> ServiceResult<Vec<u8>> {
     let mut encoded = engine_core::Encoder::new();
     encoded.write_str("postrust/play-collider/1");
@@ -27,10 +29,13 @@ impl ProjectService {
         let object = self.object_with(id).ok_or("unknown collider target")?;
         let geometry = object.play_geometry(self.document());
         let bytes = collider(geometry)?;
-        self.check_art(object)?;
-        if object.assets.iter().any(|r| r.kind == AssetKind::Collider) {
-            return self.verify_collider(object);
+        if geometry == PlayGeometry::SkinnedMesh {
+            self.require_single_player(id)?;
         }
+        self.check_art(object)?;
+        self.check_collider_identity(object, &bytes)?;
+        // Registration verifies an existing file or republishes a missing
+        // one. Only an identical reference can take the repair path.
         let reference = self
             .register_asset(AssetKind::Collider, bytes)
             .map_err(|e| e.to_string())?
@@ -55,13 +60,8 @@ impl ProjectService {
         {
             return Err("import the Pusher onto an independent box without other artwork".into());
         }
-        if self
-            .objects()
-            .iter()
-            .any(|o| o.id != id && o.play_geometry(self.document()) == PlayGeometry::SkinnedMesh)
-        {
-            return Err("only one Pusher may be placed in the room".into());
-        }
+        self.require_single_player(id)?;
+        self.check_collider_identity(object, &collider(PlayGeometry::SkinnedMesh)?)?;
         let reference = self
             .register_asset(AssetKind::SkinnedMesh, bytes)
             .map_err(|e| e.to_string())?
@@ -69,16 +69,48 @@ impl ProjectService {
         self.attach_asset(id, reference)
     }
 
-    pub(super) fn verify_collider(&self, object: &SceneObject) -> ServiceResult<()> {
+    fn require_single_player(&self, id: u64) -> ServiceResult<()> {
+        if self
+            .objects()
+            .iter()
+            .any(|o| o.id != id && o.play_geometry(self.document()) == PlayGeometry::SkinnedMesh)
+        {
+            return Err(SINGLE_PLAYER.into());
+        }
+        Ok(())
+    }
+
+    fn check_collider_identity(
+        &self,
+        object: &SceneObject,
+        expected: &[u8],
+    ) -> ServiceResult<Option<AssetRef>> {
+        if object
+            .definition
+            .and_then(|id| self.definition_with(id))
+            .is_some_and(|d| d.assets.iter().any(|r| r.kind == AssetKind::Collider))
+        {
+            return Err("assign colliders directly to instances".into());
+        }
         let mut refs = object
             .assets
             .iter()
             .filter(|r| r.kind == AssetKind::Collider);
-        let reference = refs.next().ok_or("missing collider")?;
-        if refs.next().is_some()
-            || self.read_asset(reference).map_err(|e| e.to_string())?
-                != collider(object.play_geometry(self.document()))?
-        {
+        let Some(reference) = refs.next() else {
+            return Ok(None);
+        };
+        if refs.next().is_some() || reference.hash != engine_persist::hash::hash_object(expected) {
+            return Err(format!("object {} has an incompatible collider", object.id).into());
+        }
+        Ok(Some(*reference))
+    }
+
+    pub(super) fn verify_collider(&self, object: &SceneObject) -> ServiceResult<()> {
+        let bytes = collider(object.play_geometry(self.document()))?;
+        let reference = self
+            .check_collider_identity(object, &bytes)?
+            .ok_or("missing collider")?;
+        if self.read_asset(&reference).map_err(|e| e.to_string())? != bytes {
             return Err(format!("object {} has an incompatible collider", object.id).into());
         }
         Ok(())
@@ -108,7 +140,7 @@ impl ProjectService {
         self.load_skin(reference).map(Some)
     }
 
-    fn load_skin(&self, reference: &AssetRef) -> ServiceResult<SkinAsset> {
+    pub(super) fn load_skin(&self, reference: &AssetRef) -> ServiceResult<SkinAsset> {
         let bytes = self.read_asset(reference).map_err(|e| e.to_string())?;
         let skin = decode_skin_source(&bytes).map_err(|e| e.to_string())?;
         check_pusher_mesh(skin.mesh(), &pusher_mesh())?;

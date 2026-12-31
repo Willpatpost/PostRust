@@ -3,11 +3,12 @@
 //!
 //! For every module build.rs emits, engine-wgslc emits it TWICE — the
 //! bytes must be identical (the determinism proof) — and the SHA-256
-//! digest must equal the recorded pin. Nineteen modules use naga-emitted
+//! digest must equal the recorded pin. Seventeen modules use naga-emitted
 //! build outputs at main `f16d55d3` (the E6-4 qualification proved the
 //! emitter byte-identical to the pinned naga 29.0.4's spv-out for the
-//! original corpus). Coverage bloom and the two smooth variants use
-//! engine-wgslc pins with spirv-val and physical presentation checks.
+//! original corpus). Coverage bloom, both smooth variants and both
+//! plane-corrected shadow variants use engine-wgslc pins with spirv-val
+//! and physical presentation checks.
 //!
 //! (depelim E-6, phase E6-5) naga is REMOVED from the dependency
 //! graph: the oracle's former naga-consuming arms — the live
@@ -144,7 +145,7 @@ const PIN_DIGESTS: &[(&str, &str)] = &[
     ),
     (
         "variants/shadow_depth.wgsl",
-        "455a9625ef15ceeec02d5cd3ebfa73f8a99ca894b4512f3b7248c77350e097a0",
+        "4c86217b798ad58a323309efb1800d83949046781734a9c9c92b88425a000e23",
     ),
     (
         "variants/lit_scene_shadowed.wgsl",
@@ -180,7 +181,7 @@ const PIN_DIGESTS: &[(&str, &str)] = &[
     ),
     (
         "variants/shadow_depth_skinned.wgsl",
-        "9ccf4af303ed3b6c70bacddf3ff239497df03063223d6979e3b373898ab450e0",
+        "95f8541b4906a7790609ee7509a7d6063e07b3c6532e1c52cbb781e041908d0f",
     ),
     (
         "variants/shadow_depth_instanced.wgsl",

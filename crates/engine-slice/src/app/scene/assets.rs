@@ -1097,7 +1097,11 @@ impl ProjectService {
             SaveOutcome {
                 durability: Some(engine_persist::AppendOutcome::Accepted { .. }),
                 ..
-            } => Ok(()),
+            } => {
+                #[cfg(feature = "presentation")]
+                self.asset_attached();
+                Ok(())
+            }
             SaveOutcome {
                 durability: Some(outcome),
                 ..

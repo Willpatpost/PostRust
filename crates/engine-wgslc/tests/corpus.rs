@@ -1,4 +1,4 @@
-//! The corpus acceptance test: every file in the renderer's 49-file
+//! The corpus acceptance test: every file in the renderer's 50-file
 //! WGSL corpus is exercised through the 22 modules build.rs emits.
 //! The `// @core:` composition is reproduced byte-for-byte from
 //! build.rs's splice; the frontend sees only composed text.
@@ -115,15 +115,15 @@ fn every_corpus_module_parses_and_typechecks() {
         );
     }
     assert_eq!(modules, 22, "build.rs emits 22 modules");
-    assert_eq!(entry_points, 43, "the composed corpus has 43 entry points");
+    assert_eq!(entry_points, 44, "the composed corpus has 44 entry points");
 
-    // Nine direct shaders, thirteen variant shells and 27 shared fragments.
+    // Nine direct shaders, thirteen variant shells and 28 shared fragments.
     let mut all = Vec::new();
     all_wgsl_files(&dir, &mut all);
     all.sort();
     exercised.sort();
     exercised.dedup();
-    assert_eq!(all.len(), 49, "the corpus is frozen at 49 files");
+    assert_eq!(all.len(), 50, "the corpus is frozen at 50 files");
     assert_eq!(exercised, all, "every corpus file must be exercised");
 }
 

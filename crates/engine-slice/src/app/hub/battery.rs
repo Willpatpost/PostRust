@@ -3968,6 +3968,36 @@ pub(super) mod tests {
 
         assert!(state.composed_program().is_some());
         assert!(state.take_refusal().is_none());
+        // Older documents may also inherit a skin. The single-art
+        // collider rule must not hide the restored static placements.
+        let vertices = state.composition.placed_vertices.unwrap();
+        let skin = state
+            .service
+            .register_asset(
+                AssetKind::SkinnedMesh,
+                crate::admitted_skin::pusher_skin_source_bytes(),
+            )
+            .unwrap()
+            .reference;
+        let shared = state
+            .service
+            .create_definition("Skin".into(), vec![skin])
+            .unwrap();
+        state
+            .service
+            .set_object_definition(1, Some(shared))
+            .unwrap();
+        hub.close_project().unwrap();
+        hub.opened_project(ProjectService::open(&dir));
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(
+            state.composed_program().unwrap().mesh.vertices.len(),
+            vertices
+        );
+        assert_eq!(state.composition.player.as_ref().unwrap().0, 1);
+        assert!(state.take_refusal().is_none());
+        assert!(state.service.assign_collider(1).is_err());
+        assert!(state.service.duplicate_object(1, [0.; 3]).is_err());
         hub.close_project().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
@@ -5801,6 +5831,7 @@ pub(super) mod tests {
                 "the mesh placed at the SELECTED object's own pose"
             );
         }
+        assert_creation_round_trip(editor_probe_state(&mut hub), 2);
         hub.close_project().unwrap();
         let service = crate::app::ProjectService::open(&project).unwrap();
         let counts = [1, 2].map(|id| service.object_with(id).unwrap().assets.len());
@@ -5828,6 +5859,45 @@ pub(super) mod tests {
                 "the nothing-selected import targeted the first object (the D2 view's own)"
             );
         }
+        // One identity placed twice consumes two draws. Refuse before
+        // persisting anything, from either a cached or cold preview.
+        hub.apply(Action::CreateObject);
+        hub.project_press(None, Some(1), None, false);
+        let state = editor_probe_state(&mut hub);
+        assert!(!state.composition.stale);
+        let limit = state.composition.placed_vertices.unwrap();
+        let saved = state.service.document().encode();
+        let mesh = root.join("triangle.glb");
+        for cold in [false, true] {
+            let state = editor_probe_state(&mut hub);
+            state.composition.stale = cold;
+            assert!(state.check_duplicate_preview(1, limit).is_err());
+            assert!(state.check_duplicate_preview(1, limit + 3).is_ok());
+            hub.apply(Action::Import);
+            hub.text(mesh.to_str().unwrap());
+            hub.confirm_import(limit);
+            assert!(
+                hub.error
+                    .as_deref()
+                    .unwrap()
+                    .contains("preview geometry limit")
+            );
+            let state = editor_probe_state(&mut hub);
+            assert_eq!(state.service.document().encode(), saved);
+            assert_eq!(state.composition.stale, cold);
+            hub.apply(Action::CancelImport);
+        }
+        hub.apply(Action::Import);
+        hub.text(mesh.to_str().unwrap());
+        hub.confirm_import(limit + 3);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(
+            state.composed_program().unwrap().mesh.vertices.len(),
+            limit + 3
+        );
+        state.composition.stale = true;
+        assert!(state.check_duplicate_preview(1, limit + 5).is_err());
         hub.close_project().unwrap();
         fs::remove_dir_all(&root).unwrap();
     }
@@ -6396,6 +6466,15 @@ pub(super) mod tests {
         state
     }
 
+    fn assert_creation_round_trip(state: &mut ProjectScreen, id: u64) {
+        let saved = state.service.document().encode();
+        assert!(state.undo());
+        assert!(state.service.object_with(id).is_none());
+        assert!(state.redo());
+        assert_eq!(state.service.document().encode(), saved);
+        assert_eq!(state.service.load_document().unwrap().encode(), saved);
+    }
+
     #[test]
     fn pusher_import_place_play_stop_reopen_and_replay() {
         use engine_animation::gltf_skin::SkinEvalScratch;
@@ -6413,6 +6492,27 @@ pub(super) mod tests {
         assert!(hub.error.is_none(), "{:?}", hub.error);
         let state = editor_probe_state(&mut hub);
         assert!(state.service.derive_saved_play_for_object(1).is_err());
+        let imported = state.service.document().encode();
+        state.step_edit(
+            &engine_shell::InputSnapshot::default(),
+            MENU_SIZE,
+            MENU_SIZE,
+        );
+        let miss = pointer_pixel([0.0, 2.8, -4.1]);
+        state.step_edit(
+            &edge_snapshot(vec![edge_press_at(miss), edge_release_at(miss)]),
+            MENU_SIZE,
+            MENU_SIZE,
+        );
+        assert_eq!(state.outliner.selected(), None);
+        assert_eq!(state.edit.held(), 2);
+        hub.apply(Action::AssignCollider);
+        assert!(hub.error.is_some());
+        assert_eq!(
+            editor_probe_state(&mut hub).service.document().encode(),
+            imported
+        );
+        hub.project_press(None, Some(1), None, false);
         for (axis, value) in [(0, "0"), (2, "2.5")] {
             assert!(matches!(
                 hub.project_press(Some(axis), None, None, false),
@@ -6431,6 +6531,13 @@ pub(super) mod tests {
         let state = editor_probe_state(&mut hub);
         assert!(state.service.derive_saved_play_for_object(2).is_err());
         let saved = state.service.document().encode();
+        let next = state.service.next_object_id();
+        hub.apply(Action::DuplicateObject);
+        assert!(hub.error.as_deref().unwrap().contains("only one Pusher"));
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(state.outliner.selected(), Some(2));
+        assert_eq!(state.service.next_object_id(), next);
+        assert_eq!(state.service.document().encode(), saved);
         state.composed_program().unwrap();
         let (id, ready) = state.composition.player.unwrap();
         assert_eq!(id, 2);
@@ -6511,6 +6618,27 @@ pub(super) mod tests {
         assert_ne!(miss.lines().next(), scripted.lines().next());
         assert!(miss.lines().skip(1).all(|row| row.ends_with("impacts=0")));
         hub.close_project().unwrap();
+        // A player created without intervening transforms exercises the
+        // creation snapshot and the redo branch after a different import.
+        let (_, mut hub) = p0e2_fresh_project(&root, "Player history");
+        hub.apply(Action::CreateObject);
+        hub.project_press(None, Some(1), None, false);
+        hub.apply(Action::ImportPusher);
+        hub.text(file.to_str().unwrap());
+        hub.apply(Action::ConfirmImport);
+        hub.apply(Action::AssignCollider);
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(state.service.object_with(2).unwrap().assets.len(), 2);
+        assert_creation_round_trip(state, 2);
+        state.service.derive_saved_play_for_object(1).unwrap();
+        assert!(state.undo());
+        assert!(state.service.can_redo());
+        state
+            .service
+            .import_pusher(1, &fs::read(file).unwrap())
+            .unwrap();
+        assert!(!state.service.can_redo());
+        hub.close_project().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -6539,6 +6667,47 @@ pub(super) mod tests {
         let mut world = Vec::new();
         push_play_crate(&mut world, state, &play);
         assert_eq!(world.len(), 36);
+        // The creation entry here came from the reopened journal.
+        assert_creation_round_trip(state, 2);
+        let assets = state.service.object_with(2).unwrap().assets.clone();
+        hub.close_project().unwrap();
+        for asset in &assets {
+            fs::remove_file(project.join("assets").join(asset.hash.hex())).unwrap();
+        }
+        hub.opened_project(ProjectService::open(&project));
+        hub.project_press(None, Some(1), None, false);
+        hub.apply(Action::Import);
+        hub.text(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../sample/crate-mesh.glb")
+                .to_str()
+                .unwrap(),
+        );
+        hub.apply(Action::ConfirmImport);
+        assert!(hub.error.as_deref().unwrap().contains("separate object"));
+        hub.apply(Action::CancelImport);
+        import_through_the_hub(&mut hub, &root.join("wall.glb"));
+        let state = editor_probe_state(&mut hub);
+        assert!(state.service.derive_saved_play_for_object(1).is_err());
+        hub.apply(Action::AssignCollider);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let state = editor_probe_state(&mut hub);
+        for asset in &assets {
+            state.service.verify_asset(asset).unwrap();
+        }
+        assert_eq!(state.service.document().encode(), saved);
+        state.service.derive_saved_play_for_object(1).unwrap();
+
+        // Never overwrite a corrupt store entry, even on explicit repair.
+        let collider = assets
+            .iter()
+            .find(|a| a.kind == AssetKind::Collider)
+            .unwrap();
+        let path = project.join("assets").join(collider.hash.hex());
+        fs::write(&path, b"corrupt").unwrap();
+        assert!(state.service.assign_collider(2).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"corrupt");
+        assert_eq!(state.service.document().encode(), saved);
         hub.close_project().unwrap();
         fs::remove_dir_all(root).unwrap();
     }

@@ -1,6 +1,6 @@
 //! One resident NPC proxy, driven by the exact clip that checked Play read.
 use super::ProjectScreen;
-use crate::app::{ProjectService, SceneObject};
+use crate::app::{AssetRef, ProjectService};
 use engine_animation::{
     gltf_skin::{PoseBlock, SkinEvalScratch},
     rest_pose_block,
@@ -13,9 +13,9 @@ use engine_renderer::{
 
 pub(super) fn ready_pose(
     service: &ProjectService,
-    object: &SceneObject,
+    reference: &AssetRef,
 ) -> Result<PoseBlock, String> {
-    let skin = service.check_art(object)?.ok_or("missing Pusher skin")?;
+    let skin = service.load_skin(reference)?;
     let mut block = rest_pose_block();
     skin.evaluate_block_into(
         0.,
