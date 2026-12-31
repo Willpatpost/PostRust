@@ -537,11 +537,10 @@ impl<S: MediumSource> SessionCrossing<S> {
     /// trusted ordering journals nothing before the binding, so
     /// committed transactions, cancellations, or an unresolved
     /// non-creation tail are foreign history, refused with the
-    /// bytes preserved), a torn pre-binding creation resolving
-    /// (nothing could have been journaled, and no binding exists yet
-    /// to make it damaged evidence, F4-R9), a legacy, foreign, or
-    /// conflicting header refusing; (3) the canonical founding
-    /// append (the truly fresh campaign only); (4) the canonical
+    /// bytes preserved). Empty files, torn prefixes, legacy, foreign
+    /// and conflicting headers are preserved and refused; (3) the
+    /// canonical founding append (the truly fresh campaign only);
+    /// (4) the canonical
     /// binding publication through the trusted in-crate admission
     /// (the CAS, the exact-duplicate recognition, the
     /// conflicting-root refusal, the Unknown reconciliation — never
@@ -594,7 +593,8 @@ impl<S: MediumSource> SessionCrossing<S> {
             }
         })?;
         let mut medium = source.open_medium().map_err(PipelineError::Medium)?;
-        let fresh_campaign = medium.head()?.is_none();
+        let initial_head = medium.head()?;
+        let fresh_campaign = initial_head.is_none();
         // (F4-R8/§7) THE JOURNAL-FIRST ORDERING: the founding record's
         // identity is DETERMINISTIC in the campaign name (the
         // standalone founding at epoch 0, no content), so the durable
@@ -718,7 +718,7 @@ impl<S: MediumSource> SessionCrossing<S> {
                 detail: "journal-root/missing-bootstrap-evidence",
             });
         }
-        // (F4-R12) THE RESIDUE CLASSIFICATION — read-only, BEFORE the
+        // (F4-R12) THE RESIDUE CLASSIFICATION — BEFORE the
         // founding append and the journal-root binding publication:
         // an existing journal at the root is adoptable as
         // interrupted-bootstrap residue ONLY when it matches the
@@ -734,6 +734,20 @@ impl<S: MediumSource> SessionCrossing<S> {
         // conservative ambiguous-recovery policy — the automatic
         // repair is prohibited).
         if journal_path.exists() {
+            // A live creator holds the sidecar from before file creation
+            // through header and binding publication. Only lock an existing
+            // root here: creating a sidecar for an absent file would itself
+            // look like prior journal life. Release before the creation call,
+            // which takes the gate and revalidates admission under its lock.
+            let _guard = engine_persist::journal::hold_publication_lock(journal_path)
+                .map_err(PipelineError::Journal)?;
+            if medium.head()? != initial_head {
+                return Err(MediumError::Contention {
+                    detail: "campaign advanced during bootstrap, retry with the current binding"
+                        .into(),
+                }
+                .into());
+            }
             // Read only the bound header prefix; the full journal is not needed
             // for the header check (the scan below is a separate full read).
             let bound_header_len =

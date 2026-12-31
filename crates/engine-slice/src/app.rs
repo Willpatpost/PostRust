@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use engine_core::Spine;
-use engine_persist::PipelineError;
+use engine_persist::{JournalError, PipelineError};
 
 use crate::crossing::{SessionCrossing, TransitionError};
 use crate::npc::{NpcConfig, NpcWorld, install_initial_schedules};
@@ -230,9 +230,9 @@ impl ProjectRuntime {
             &name,
         )
         .map_err(|error| match error {
-            TransitionError::JournalFailed(PipelineError::Journal(error))
-                if error.is_contention() =>
-            {
+            TransitionError::JournalFailed(PipelineError::Journal(JournalError::Busy {
+                ..
+            })) => {
                 "recover project: already open for writing. Close the other session and try again."
                     .to_owned()
             }

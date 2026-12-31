@@ -1960,6 +1960,83 @@ fn the_concurrent_creation_is_race_safe() {
     assert_eq!(root, root_id);
 }
 
+/// The public crossing checks existing residue before the lower-level
+/// creation call. A live writer's unpublished header is not crash residue.
+#[cfg(feature = "crash-test-seams")]
+fn public_bootstrap_waits_for_header_publication(release_during_wait: bool) {
+    use engine_persist::journal::creation_gap_seam as seam;
+
+    let dir = TestDir::new("public-bootstrap-gap");
+    let store = StoreLocation::Directory(dir.store());
+    let root = dir.journal();
+    let open = || SessionCrossing::open_bound_bootstrap(&store, &root, "public-gap");
+    seam::begin_scenario();
+    std::thread::scope(|scope| {
+        let creator = scope.spawn(|| {
+            seam::arm_creator();
+            drop(open().expect("the creator publishes the header and binding"));
+        });
+        seam::wait_creator_parked();
+        assert_eq!(std::fs::metadata(&root).unwrap().len(), 0);
+        if release_during_wait {
+            let competitor = scope.spawn(|| {
+                seam::arm_competitor();
+                open().err()
+            });
+            let progress = seam::wait_competitor_progress();
+            seam::release_creator();
+            assert_eq!(progress, seam::CompetitorProgress::LockContended);
+            let result = competitor.join().unwrap();
+            assert!(
+                matches!(
+                    result,
+                    Some(TransitionError::JournalFailed(PipelineError::Medium(
+                        MediumError::Contention { .. }
+                    )))
+                ),
+                "a concurrent binding invalidates the pre-lock observation: {result:?}"
+            );
+        } else {
+            let competitor = open().err();
+            seam::release_creator();
+            assert!(
+                matches!(&competitor, Some(TransitionError::JournalFailed(PipelineError::Journal(
+                    engine_persist::JournalError::Busy { path }
+                ))) if *path == root),
+                "an unpublished header must report contention: {competitor:?}"
+            );
+        }
+        creator.join().unwrap();
+    });
+    let complete = std::fs::read(&root).unwrap();
+    let (founding, root_id) = installed_binding(&dir.store());
+    assert_eq!(
+        complete,
+        engine_persist::journal::bound_header_bytes(&founding, &root_id)
+    );
+    drop(open().expect("retry after creator release joins the installed binding"));
+    assert_eq!(std::fs::read(&root).unwrap(), complete);
+}
+
+#[cfg(feature = "crash-test-seams")]
+fn public_bootstrap_preserves_empty_residue() {
+    let dir = TestDir::new("empty-residue");
+    let empty = dir.bound_journal();
+    std::fs::write(&empty, []).unwrap();
+    let other = StoreLocation::Directory(dir.0.join("empty-store"));
+    let error = SessionCrossing::open_bound_bootstrap(&other, &empty, "empty")
+        .err()
+        .expect("genuine empty residue refuses");
+    assert!(matches!(
+        error,
+        TransitionError::InstallIncompatible {
+            detail: "journal-root/residue-empty",
+            ..
+        }
+    ));
+    assert_eq!(std::fs::metadata(empty).unwrap().len(), 0);
+}
+
 /// (PERSIST-RACE, 2026-12-12) THE DETERMINISTIC INTERLEAVING
 /// REPRODUCTION of the CI race the flaky witness above caught twice
 /// (PR #257 run 49014696810 + PR #260 run 49033827799, both the
@@ -1981,6 +2058,9 @@ fn the_concurrent_creation_is_race_safe() {
 fn the_mid_creation_gap_never_surfaces_as_corruption_to_a_competitor() {
     use engine_persist::journal::creation_gap_seam::CompetitorProgress;
     let _seam = SEAM_SERIALIZER.lock().unwrap();
+    public_bootstrap_waits_for_header_publication(false);
+    public_bootstrap_waits_for_header_publication(true);
+    public_bootstrap_preserves_empty_residue();
     let dir = TestDir::new("race-creation-gap");
     let store = dir.store();
     let journal_root = dir.journal();
@@ -2243,6 +2323,12 @@ fn the_mid_creation_gap_never_surfaces_as_corruption_to_a_competitor() {
     assert!(!cleanup_root.exists());
     assert!(cleanup_gate.join("blocker").exists());
 
+    // The existing standard error chain exposes the actual primary variant.
+    fn lock_failure(error: &engine_persist::JournalError) -> Option<&engine_persist::JournalError> {
+        use std::error::Error;
+        error.source()?.source()?.downcast_ref()
+    }
+
     // Simultaneous lock and cleanup failures retain both messages instead of
     // discarding either side of the failure.
     let dual_root = dir.bound_journal().with_extension("dual.t1");
@@ -2280,7 +2366,10 @@ fn the_mid_creation_gap_never_surfaces_as_corruption_to_a_competitor() {
         "{message}"
     );
     assert!(
-        !error.is_contention(),
+        matches!(
+            lock_failure(&error),
+            Some(engine_persist::JournalError::Io { .. })
+        ),
         "an ordinary lock I/O failure is not contention: {error:?}"
     );
     assert!(!dual_root.exists());
@@ -2327,7 +2416,7 @@ fn the_mid_creation_gap_never_surfaces_as_corruption_to_a_competitor() {
         other => panic!("dual failure retains its Io evidence: {other:?}"),
     }
     assert!(
-        error.is_contention(),
+        matches!(lock_failure(&error), Some(engine_persist::JournalError::Busy { path }) if *path == contention_root),
         "primary lock contention remains classified: {error:?}"
     );
     let unrelated = engine_persist::JournalError::Io {
@@ -2335,14 +2424,14 @@ fn the_mid_creation_gap_never_surfaces_as_corruption_to_a_competitor() {
         path: contention_root.display().to_string(),
         source: std::io::Error::new(std::io::ErrorKind::WouldBlock, "unrelated"),
     };
-    assert!(!unrelated.is_contention());
+    assert!(lock_failure(&unrelated).is_none());
     let synthetic = engine_persist::JournalError::Io {
         op: "open journal lock and release creation gate",
         path: contention_root.display().to_string(),
         source: std::io::Error::new(std::io::ErrorKind::WouldBlock, "synthetic"),
     };
     assert!(
-        !synthetic.is_contention(),
+        lock_failure(&synthetic).is_none(),
         "operation and kind alone do not prove primary Busy: {synthetic:?}"
     );
     assert!(!contention_root.exists());

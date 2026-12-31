@@ -768,7 +768,7 @@ impl JournalFrontier {
 /// `CorruptCommitted` is fail-closed with the evidence preserved.
 #[derive(Debug)]
 pub enum JournalError {
-    /// Another writer holds the journal sidecar.
+    /// The journal sidecar or creation gate remained unavailable.
     Busy { path: PathBuf },
     Io {
         op: &'static str,
@@ -814,39 +814,27 @@ pub enum JournalError {
 
 const CREATION_GATE_DUAL_OP: &str = "open journal lock and release creation gate";
 
+/// Preserve the actual primary error for standard Error::source traversal.
+/// A WouldBlock kind alone cannot distinguish Busy from an ordinary I/O error.
 #[derive(Debug)]
-struct PrimaryBusyDualError {
-    message: String,
+struct CreationGateDualError {
+    primary: JournalError,
+    cleanup: JournalError,
 }
 
-impl fmt::Display for PrimaryBusyDualError {
+impl fmt::Display for CreationGateDualError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
+        write!(
+            f,
+            "{}; creation-gate cleanup also failed: {}",
+            self.primary, self.cleanup
+        )
     }
 }
 
-impl std::error::Error for PrimaryBusyDualError {}
-
-impl JournalError {
-    /// Whether this failure represents journal contention.
-    ///
-    /// Dual lock/cleanup failures remain `Io` so both messages survive. Only
-    /// the specific dual operation carrying the private primary-`Busy` marker
-    /// and `WouldBlock` is classified as contention; operation and kind alone
-    /// are insufficient, and unrelated I/O errors are not reclassified.
-    pub fn is_contention(&self) -> bool {
-        match self {
-            Self::Busy { .. } => true,
-            Self::Io { op, source, .. } => {
-                *op == CREATION_GATE_DUAL_OP
-                    && source.kind() == io::ErrorKind::WouldBlock
-                    && source
-                        .get_ref()
-                        .and_then(|error| error.downcast_ref::<PrimaryBusyDualError>())
-                        .is_some()
-            }
-            _ => false,
-        }
+impl std::error::Error for CreationGateDualError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.primary)
     }
 }
 
@@ -3025,7 +3013,8 @@ impl T1Journal {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| io_err("create journal dir", path, e))?;
         }
-        let gate = CreationGate::acquire(path)?;
+        let deadline = std::time::Instant::now() + LOCK_TIMEOUT;
+        let gate = CreationGate::acquire(path, deadline)?;
         #[cfg(feature = "crash-test-seams")]
         creation_gap_seam::pause_creator_before_sidecar();
         // (R11-A) THE PRIOR-LIFE EVIDENCE READ — taken UNDER the
@@ -3043,7 +3032,7 @@ impl T1Journal {
         // creation — creator death or an error return in that window
         // (e.g. the data create_new failure arm below) — not creator
         // death alone.)
-        let lock = match open_lock_file(path) {
+        let lock = match open_lock_file_until(path, deadline) {
             Ok(lock) => lock,
             Err(primary) => {
                 return match gate.release() {
@@ -4068,6 +4057,8 @@ pub fn hold_publication_lock(path: &Path) -> Result<PublicationLockGuard, Journa
     })
 }
 
+const LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Atomic serialization for bound-journal creation. The gate covers only
 /// the sidecar existence snapshot and lock acquisition, closing the
 /// sidecar-create→try_lock window before any data-file work. Stale gates
@@ -4089,12 +4080,10 @@ impl CreationGate {
         path.with_file_name(name)
     }
 
-    fn acquire(path: &Path) -> Result<Self, JournalError> {
+    fn acquire(path: &Path, deadline: std::time::Instant) -> Result<Self, JournalError> {
         use std::time::{Duration, Instant};
 
-        const TIMEOUT: Duration = Duration::from_secs(2);
         let gate = Self::path(path);
-        let deadline = Instant::now() + TIMEOUT;
         loop {
             match fs::create_dir(&gate) {
                 Ok(()) => {
@@ -4141,18 +4130,12 @@ fn creation_gate_dual_error(
     primary: JournalError,
     cleanup: JournalError,
 ) -> JournalError {
-    let primary_busy = matches!(&primary, JournalError::Busy { .. });
     let kind = match &primary {
         JournalError::Busy { .. } => io::ErrorKind::WouldBlock,
         JournalError::Io { source, .. } => source.kind(),
         _ => io::ErrorKind::Other,
     };
-    let message = format!("{primary}; creation-gate cleanup also failed: {cleanup}");
-    let source = if primary_busy {
-        io::Error::new(kind, PrimaryBusyDualError { message })
-    } else {
-        io::Error::new(kind, message)
-    };
+    let source = io::Error::new(kind, CreationGateDualError { primary, cleanup });
     JournalError::Io {
         op: CREATION_GATE_DUAL_OP,
         path: path.display().to_string(),
@@ -4175,6 +4158,11 @@ fn sidecar_lock_exists(path: &Path) -> bool {
 /// Waits up to two seconds for a short handoff before returning
 /// [`JournalError::Busy`]. Closing the handle releases the lock.
 pub fn open_lock_file(path: &Path) -> Result<File, JournalError> {
+    open_lock_file_until(path, std::time::Instant::now() + LOCK_TIMEOUT)
+}
+
+// Bound creation spends the same wait budget on the gate and the sidecar.
+fn open_lock_file_until(path: &Path, deadline: std::time::Instant) -> Result<File, JournalError> {
     let mut name = path
         .file_name()
         .map(std::ffi::OsStr::to_os_string)
@@ -4190,8 +4178,6 @@ pub fn open_lock_file(path: &Path) -> Result<File, JournalError> {
     use std::fs::TryLockError;
     use std::time::{Duration, Instant};
 
-    const TIMEOUT: Duration = Duration::from_secs(2);
-    let mut deadline = None;
     loop {
         match lock.try_lock() {
             Ok(()) => return Ok(lock),
@@ -4206,8 +4192,7 @@ pub fn open_lock_file(path: &Path) -> Result<File, JournalError> {
                 // build.
                 #[cfg(feature = "crash-test-seams")]
                 creation_gap_seam::note_lock_contended();
-                let until = deadline.get_or_insert_with(|| Instant::now() + TIMEOUT);
-                let remaining = until.saturating_duration_since(Instant::now());
+                let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
                     return Err(JournalError::Busy {
                         path: path.to_owned(),
@@ -5051,6 +5036,24 @@ mod tests {
         assert!(contention.unwrap());
         T1Journal::open(&path).unwrap();
 
+        // Inspect the private payload as well as the public error chain
+        // exercised by the crossing's live dual-failure scenario.
+        fn dual_primary(error: &JournalError) -> Option<&JournalError> {
+            let JournalError::Io {
+                op: CREATION_GATE_DUAL_OP,
+                source,
+                ..
+            } = error
+            else {
+                return None;
+            };
+            Some(
+                &source
+                    .get_ref()?
+                    .downcast_ref::<CreationGateDualError>()?
+                    .primary,
+            )
+        }
         let cleanup = || {
             io_err(
                 "remove journal creation gate",
@@ -5065,7 +5068,7 @@ mod tests {
         );
         let dual_io = creation_gate_dual_error(&path, primary_io, cleanup());
         assert!(
-            !dual_io.is_contention(),
+            matches!(dual_primary(&dual_io), Some(JournalError::Io { source, .. }) if source.kind() == io::ErrorKind::WouldBlock),
             "primary Io/WouldBlock is not primary Busy: {dual_io:?}"
         );
         match &dual_io {
@@ -5088,13 +5091,15 @@ mod tests {
             source: io::Error::new(io::ErrorKind::WouldBlock, "synthetic"),
         };
         assert!(
-            !synthetic.is_contention(),
+            dual_primary(&synthetic).is_none(),
             "operation and kind alone do not prove primary Busy: {synthetic:?}"
         );
 
         let dual_busy =
             creation_gate_dual_error(&path, JournalError::Busy { path: path.clone() }, cleanup());
-        assert!(dual_busy.is_contention());
+        assert!(
+            matches!(dual_primary(&dual_busy), Some(JournalError::Busy { path: busy }) if *busy == path)
+        );
         match &dual_busy {
             JournalError::Io { op, source, .. } => {
                 assert_eq!(*op, CREATION_GATE_DUAL_OP);
