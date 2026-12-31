@@ -12318,3 +12318,40 @@ for the measured tree and exit statuses.
   **OWNER-RATIFICATION** is required for a change in the acceptance contract.
   Keep the strict Pusher depth assertion and its failing result visible.
   Investigate the depth discrepancies before making renderer scaling claims.
+
+## Pusher editing and shadow depth
+
+2026-12-31 UTC on `mvp/pusher-integration`. [Reproduction and results](../MVP-PUSHER-INTEGRATION.md#editor-and-shadow-verification)
+include the original failure and the unchanged threshold.
+
+- **History.** Making asset assignments separate undo steps would change the
+  journal's interpretation of old revisions. Keep the existing step boundaries.
+  When undo removes a created object, replace its redo snapshot with the object
+  actually removed. Advance only after confirmed acceptance, including when
+  serving a recovered creation. A new attachment clears redo. A refused edit,
+  an identical reimport and a store repair leave that branch intact.
+- **Artwork.** A stored mesh can supply many placements. Charge each object's
+  direct and inherited union once per static identity, including on duplicate.
+  An exact reimport already placed on that target can restore a missing file
+  without adding a direct reference. Verify the expected collider identity
+  before publishing its bytes. Preserve the store's refusal to overwrite
+  corruption. Preview static art independently of skin validation. Keep the
+  single-mesh rule for assigning and using collision.
+- **Depth.** Rasterization can round projected XY while interpolating Z from
+  the original vertices. In an orthographic cascade that changes the plane
+  sampled at texel centers. Use a fixed 1/256-texel XY grid for lit geometry
+  and skinned proxies. Project the offset along the plane using the light
+  matrix's orthogonal rows and the transformed normal. A constant depth bias
+  could move opposite slopes in the wrong direction. A wider test tolerance
+  would change the acceptance contract.
+- The plane correction is exact in real arithmetic for face normals. Smooth
+  vertex normals can differ from the face normal. Bound the Z adjustment to
+  0.00001 and fall back for grazing angles, distant vertices and invalid
+  corrected depths. Dynamic world vertices supply color in the normal slot,
+  so a position-only entry preserves their original projection. The grid is
+  an explicit rendering choice. Other hardware can quantize again. This
+  measurement covers the M1 and makes no cross-device pixel identity claim.
+
+The two shader source changes account for the two new SPIR-V digests.
+The shared plane helper adds one file and the world entry adds one entry
+point. The module count, emitter, fixtures and acceptance thresholds stay fixed.

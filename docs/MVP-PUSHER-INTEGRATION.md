@@ -527,8 +527,9 @@ refinement, not a claim that implementation has been dispatched:
 
 **2026-12-29.** The first interaction runs on `mvp/pusher-integration`.
 The owner authorized branch implementation, M1 checks and a PR after the
-section 8 handoff. The strict shadow depth check remains open. The room
-does not qualify the renderer, audio quality or sustained performance.
+section 8 handoff. The [follow-up M1 check](#editor-and-shadow-verification)
+passes the original depth threshold. The room does not qualify the renderer,
+audio quality or sustained performance.
 
 ### Editor walkthrough
 
@@ -552,6 +553,13 @@ does not qualify the renderer, audio quality or sustained performance.
    while paused and **Esc** stops. Play leaves the saved layout intact.
 5. Close and reopen the project. Select the crate and repeat. Start with
    a disposable project because older builds reject the collider kind.
+
+**G** requires a current selection. **D** refuses to duplicate a player.
+After undoing creation, redo restores the object's saved artwork and collider.
+Reimporting the same static mesh can restore a missing file even after **G**.
+Press **G** again to restore missing collider bytes. A different mesh requires
+a separate object once collision is assigned. Repair refuses to overwrite a
+corrupt file. The preview budget counts each placement of a shared mesh.
 
 Checked Play requires one moving box. The optional single player must
 stand on the floor on the quarter-metre grid, inside the room and clear
@@ -661,5 +669,38 @@ editor test drives the import form, inspector, save, assignment, Play,
 pause, step, stop and reopen through hub handlers. It pins the document
 and full report hashes for CI. The UI-created box and CLI-named Player
 have different names and therefore different scene identities. The
-remaining acceptance work includes hosted cross-platform confirmation,
+remaining work at that revision included hosted cross-platform confirmation,
 the depth discrepancy and listening review. No threshold was changed.
+
+### Editor and shadow verification
+
+2026-12-31 UTC, Apple M1, debug builds, three Cargo jobs. The baseline
+`b052c84b` (tree `2682b8d892052c671dc532103fa55c4e1d971c8e`) reproduced the
+failure with `pusher_device shadow` above, exit 101. There were 89 failures
+in 152 comparisons, with the same worst texel at (442, 528).
+
+The following results use commit `839775ce75a89622e5278fd3830e7d17cd72ec95`,
+tree `710a9cf0542450fd42b7867c94b80a9577c9f9a2`. The [decision record](engineering-excellence/DECISIONS.md#pusher-editing-and-shadow-depth)
+explains the editor history and rendering changes. The fixture, raycaster,
+coverage requirement and 3×10⁻⁷ tolerance are unchanged.
+
+| Command or workload | Exit | Result |
+| --- | --- | --- |
+| [CLI sequence](#reproduce-from-the-command-line) including both foundation checks and both byte comparisons | 0 | Both traces retain SHA-256 `fd5fa4339f89af6e8ff2c21bd057425a117102e0d022ec416351822c85a7121e`. |
+| [M1 build and three device commands](#m1-checks) | 0 each | Room presented two 800×500 frames, one impact, CoreAudio active, zero refused cues. Color compared 57,600 pixels with maximum error 1/255. Shadow moved 76 texels on each side. All 152 comparisons passed with maximum error 2.38×10⁻⁷. Two further `pusher_device shadow` runs repeated those results, both exit 0. Zero validation warnings or errors. |
+| `cargo test --locked -p engine-wgslc -p engine-renderer` | 0 | 543 passed, 14 ignored. All 22 SPIR-V pins passed. The corpus now covers 50 files and 44 entry points. |
+| `spirv-val --target-env vulkan1.1 "$file"` for each generated module in the device build | 0 each | 22 modules validated, including the new world entry. |
+| `cargo test --locked -p engine-slice --features crash-test-seams,test-support --test cli_corpus --test render_shadows` | 0 | 35 passed, four ignored. |
+| `cargo fmt --all -- --check`, then `cargo clippy --locked --workspace --all-targets -- -D warnings` | 0 each | Strict all-target Clippy also passed for `-p engine-slice` with `--features crash-test-seams,test-support` and separately with `--no-default-features` alone, with `--features sqlite` and with `--features presentation`. |
+| `bash scripts/dep-census.sh` | 0 | 4/4/0/12/18. |
+| `cargo test --locked -p engine-slice --lib` | 0 | 840 passed, three ignored. |
+| `bash scripts/ci-count-gate-selftest.sh` | 0 | All count gate cases passed. |
+| Both heavy g1 Cargo commands in [engine CI](../.github/workflows/engine-ci.yml), including doctests | 0 each | 1,329 passed, 80 ignored, 72 result lines. |
+
+The [hub tests](../crates/engine-slice/src/app/hub/battery.rs) compare the saved
+document bytes through creation undo and redo, including a creation recovered
+after reopening. They cover deselection before **G**, refusing a duplicate
+without advancing the ID, and importing a different player after undo. They
+also check missing and corrupt payloads, mixed inherited art, and the exact
+preview limit with warm and cold caches. Hosted platforms and subjective
+audio quality remain outside this local run.

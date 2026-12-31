@@ -45,13 +45,16 @@ Based on `0c7e6c72ac710c649bb766569095e48bc15e4556` (`origin/main` at branch
 creation). [The MVP plan](../MVP-PUSHER-INTEGRATION.md) records the pusher
 walking skeleton, renderer correctness work, subsystem MVP order, orchestrator
 rules, and M1 baseline runbook. Branch: `mvp/pusher-integration`. Status:
-**First interaction implemented, device acceptance open** (2026-12-29).
+**Editor corrections and M1 depth check verified locally** (2026-12-31 UTC).
 The [room and evidence](../MVP-PUSHER-INTEGRATION.md#9-play-the-pusher-room)
 cover the bounded GLB importer (`14bebff7`), collider assignment, Play,
 impact and replay (`74508238`), native device legs (`b188539e`) and saved
-room capture plus cross-host pins (`8de68bc3`). The M1 shadow depth comparison
-fails at the original tolerance. See the [decision](DECISIONS.md#pusher-room-contract)
-before changing any acceptance criterion.
+room capture plus cross-host pins (`8de68bc3`). The
+[editor and shadow checks](../MVP-PUSHER-INTEGRATION.md#editor-and-shadow-verification)
+at `839775ce` cover redo, selection, duplicate and repair behavior, preview
+limits and M1 depth agreement at the original tolerance. See the
+[decision](DECISIONS.md#pusher-editing-and-shadow-depth) for the projection
+and compatibility limits. Hosted checks and listening review remain open.
 
 ## Current status — 2026-12-28 (main `5e58d811`)
 
