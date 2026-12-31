@@ -2,8 +2,9 @@
 
 > **The first playable Pusher room is on the MVP branch.** See
 > [section 9](#9-play-the-pusher-room) for controls, replay, M1 measurements
-> and the unresolved shadow depth check. Sections 1–8 retain the plan and
-> pre-implementation evidence. Full device qualification remains open.
+> and the [local review candidate](#local-review-candidate). The physical
+> 3×10⁻⁷ acceptance and merge holds remain in force. Sections 1–8 retain
+> the plan and pre-implementation evidence.
 
 ## 1. Baseline and authority
 
@@ -527,9 +528,9 @@ refinement, not a claim that implementation has been dispatched:
 
 **2026-12-29.** The first interaction runs on `mvp/pusher-integration`.
 The owner authorized branch implementation, M1 checks and a PR after the
-section 8 handoff. The [follow-up M1 check](#editor-and-shadow-verification)
-passes the original depth threshold. The room does not qualify the renderer,
-audio quality or sustained performance.
+section 8 handoff. The [follow-up M1 result](#editor-and-shadow-verification)
+is owner-reported. Independent physical acceptance, listening review and
+sustained performance qualification remain open.
 
 ### Editor walkthrough
 
@@ -626,6 +627,7 @@ export VK_DRIVER_FILES="$d/MoltenVK_icd.json"
 "$d/pusher_device" room "$r" "$d/captures"
 "$d/pusher_device" color
 "$d/pusher_device" shadow
+"$d/pusher_device" populated-shadow
 ```
 
 To open the interactive editor with those same libraries, rebuild the
@@ -664,7 +666,8 @@ or acoustic measurement was taken.
 | `cargo test --locked -p engine-slice --features crash-test-seams,test-support --test cli_corpus` | 0 | 30 passed. |
 | Both heavy g1 Cargo invocations in [engine CI](../.github/workflows/engine-ci.yml), including doctests | 0 | macOS 1,329 passed, 80 ignored, 72 result lines. Three added cases cover importer rejection and fidelity, the editor lifecycle and the static box. Hosted platform confirmation remains separate. |
 
-All three device legs logged zero validation warnings and errors. The
+The original three device legs in this historical result logged zero validation
+warnings and errors. The
 editor test drives the import form, inspector, save, assignment, Play,
 pause, step, stop and reopen through hub handlers. It pins the document
 and full report hashes for CI. The UI-created box and CLI-named Player
@@ -674,12 +677,17 @@ the depth discrepancy and listening review. No threshold was changed.
 
 ### Editor and shadow verification
 
+**Owner-reported device result.** The independent review of `5ceaf01b`
+lacked raw M1 logs and per-texel samples. The reported recovery below has
+no independent physical sign-off. The original failure above remains part
+of the record.
+
 2026-12-31 UTC, Apple M1, debug builds, three Cargo jobs. The baseline
 `b052c84b` (tree `2682b8d892052c671dc532103fa55c4e1d971c8e`) reproduced the
 failure with `pusher_device shadow` above, exit 101. There were 89 failures
 in 152 comparisons, with the same worst texel at (442, 528).
 
-The following results use commit `839775ce75a89622e5278fd3830e7d17cd72ec95`,
+The following local results were reported for commit `839775ce75a89622e5278fd3830e7d17cd72ec95`,
 tree `710a9cf0542450fd42b7867c94b80a9577c9f9a2`. The [decision record](engineering-excellence/DECISIONS.md#pusher-editing-and-shadow-depth)
 explains the editor history and rendering changes. The fixture, raycaster,
 coverage requirement and 3×10⁻⁷ tolerance are unchanged.
@@ -687,7 +695,7 @@ coverage requirement and 3×10⁻⁷ tolerance are unchanged.
 | Command or workload | Exit | Result |
 | --- | --- | --- |
 | [CLI sequence](#reproduce-from-the-command-line) including both foundation checks and both byte comparisons | 0 | Both traces retain SHA-256 `fd5fa4339f89af6e8ff2c21bd057425a117102e0d022ec416351822c85a7121e`. |
-| [M1 build and three device commands](#m1-checks) | 0 each | Room presented two 800×500 frames, one impact, CoreAudio active, zero refused cues. Color compared 57,600 pixels with maximum error 1/255. Shadow moved 76 texels on each side. All 152 comparisons passed with maximum error 2.38×10⁻⁷. Two further `pusher_device shadow` runs repeated those results, both exit 0. Zero validation warnings or errors. |
+| [M1 build and the original three device commands](#m1-checks) | 0 each | Room presented two 800×500 frames, one impact, CoreAudio active, zero refused cues. Color compared 57,600 pixels with maximum error 1/255. Shadow moved 76 texels on each side. The owner reported a maximum error of 2.38×10⁻⁷ across 152 comparisons. Two further `pusher_device shadow` runs repeated those results, both exit 0. Zero validation warnings or errors. The current script adds a fourth, separate `populated-shadow` leg documented below. |
 | `cargo test --locked -p engine-wgslc -p engine-renderer` | 0 | 543 passed, 14 ignored. All 22 SPIR-V pins passed. The corpus now covers 50 files and 44 entry points. |
 | `spirv-val --target-env vulkan1.1 "$file"` for each generated module in the device build | 0 each | 22 modules validated, including the new world entry. |
 | `cargo test --locked -p engine-slice --features crash-test-seams,test-support --test cli_corpus --test render_shadows` | 0 | 35 passed, four ignored. |
@@ -704,3 +712,74 @@ without advancing the ID, and importing a different player after undo. They
 also check missing and corrupt payloads, mixed inherited art, and the exact
 preview limit with warm and cold caches. Hosted platforms and subjective
 audio quality remain outside this local run.
+
+### Local review candidate
+
+The independent review of `5ceaf01b` requested changes. The previous
+correction process was parked at count three with no technical reassessment.
+Local exact-diff review subsequently closed the specified code findings, but
+no owner acceptance or hosted verdict is claimed. The physical 3×10⁻⁷ and
+merge holds remain in force. The earlier hosted CI result applies only to the
+reviewed commit.
+
+**Push authorization update (2026-12-31 UTC).** The owner authorized committing
+and pushing this branch to `origin` for hosted CI. Exact-head hosted results
+are tracked by [PR #363](https://github.com/Willpatpost/PostRust/pull/363);
+independent physical acceptance and merge holds are unchanged.
+
+The [save and shader decisions](engineering-excellence/DECISIONS.md#pusher-review-corrections)
+cover restoration, reference changes, instanced casters and input guards. The
+independent `engine-persist` creation race is fixed in the same local candidate
+with bounded acquisition and explicit owner-directed manual recovery; final
+stress passed 1,800 parallel and 100 sequential attempts with zero failures.
+See the [creation-gate decision](engineering-excellence/DECISIONS.md#persist-race-creation-gate-and-manual-recovery).
+The following commands use frozen source tree
+`b23fb836b15185142da27997b6c9d105c7359ece`, based on
+`5ceaf01bf74cfe55a1180f8989cca46d87e787f9`, before documentation edits. All
+runs used three Cargo jobs and sequential device legs. Device observations
+are **regenerated local M1 evidence, not owner acceptance**.
+
+The complete review patch includes
+`crates/engine-renderer/tests/shadow_plane/mod.rs`; a tracked-only diff that
+omits that new module is incomplete. The final source-plus-docs tree, complete
+patch, and fresh-archive reproduction are recorded in the sealed manifest at
+`/Users/willpatpost/.local/state/opencode/pusher-review-candidate/manifest.json`.
+The manifest also records command exits, artifact hashes, failed drivers, and
+custody limitations.
+
+| Command or workload | Exit | Local result |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` and strict workspace/feature Clippy | 0 each | Workspace all-target Clippy and all four engine-slice feature configurations passed. |
+| `bash scripts/dep-census.sh` | 0 | 4/4/0/12/18. |
+| `cargo test --locked -p engine-renderer -p engine-wgslc` | 0 | 543 passed, 14 ignored. All 22 digest pins and the typed-IR guard, off-grid snapping, returned-position, normal-transform and position-only checks passed. |
+| `cargo test --locked -p engine-slice --lib` | 0 | 840 passed, three ignored, including direct/inherited restoration and transactional redo coverage. |
+| SQLite-only `the_service_validates_edits_and_keeps_no_ops_honest` | 0 | The feature-independent reference/restoration checks passed. |
+| `cargo test --locked -p engine-slice --features crash-test-seams,test-support --test cli_corpus --test render_shadows` | 0 | 35 passed, four ignored. |
+| Heavy G1 / G2 / G3 | 0 each | 1,329/80/72, 109/14/16 and 260/7/20 passed/ignored/result lines; zero failed lines. |
+| [Desktop and headless CLI sequence](#reproduce-from-the-command-line) | 0 | Identical foundation reports and identical replay traces with SHA-256 `fd5fa4339f89af6e8ff2c21bd057425a117102e0d022ec416351822c85a7121e`. |
+| [Device build, room and color](#m1-checks) | 0 each | One impact, active CoreAudio, no refused cues, maximum color error 1/255, zero validation warnings or errors. |
+| `POSTRUST_SHADOW_TEXELS=1 "$d/pusher_device" shadow` | 0 | 76 moved texels on both sides and 152 raw rows. Maximum error `2.384185791015625e-07`; zero validation warnings or errors. |
+| `"$d/pusher_device" populated-shadow` | 0 | Transformed vehicles: 811 compared, zero mismatches, maximum error `1.79e-07`, 1,597 texels changed from rest. The older rest/walk regimes retained their existing `1e-5` tolerance and reported maximum `1.60e-06`; this is distinct from the Pusher `3e-7` hold. |
+| `spirv-val --target-env vulkan1.1 "$file"` on each device build module | 0 each | 22 validated. |
+| `bash scripts/ci-count-gate-selftest.sh` and `bash scripts/ci-docs-gate.sh` | 0 each | Count inventory and documentation checks passed. |
+
+To retain per-texel evidence, use the [M1 setup](#m1-checks) and run
+`POSTRUST_SHADOW_TEXELS=1 "$d/pusher_device" shadow >"$d/shadow.log" 2>&1`.
+Record the exit code and retain the full log. Each `texel` row contains X, Y,
+pose, CPU bits and GPU bits. Interpret each eight-digit hexadecimal value as
+an IEEE 754 binary32 bit pattern. Compare both poses at each coordinate.
+
+The same command on a logging-only variant of `5ceaf01b` (tree
+`08bc53384e49d62dd8a530643dac3a3f4872bb55`, exit 0) produced bit-identical
+rows for all 152 comparisons. The standalone checker recomputed maximum error
+`2.384185791015625e-07` for both logs and rejected a flipped-bit negative
+control with exit 1. These are new runs; earlier aggregate logs cannot supply
+individual samples retroactively. No tolerance or pinned rest/walk fixture
+changed.
+
+Hosted cross-platform CI, subjective listening review, sustained
+thermal/power qualification and independent physical acceptance remain open.
+Only one physical storage device is available, so the second custody copy is
+same-device backup, **not independent failure-domain protection**. Original
+Astra raw-log custody is NOT ASSESSED; the baseline and candidate evidence
+here was regenerated locally.

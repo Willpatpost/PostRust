@@ -20,6 +20,8 @@
 
 // @core:light_matrix
 
+// @core:shadow_plane
+
 @vertex
 fn vs_main(@location(0) pos: vec3<f32>,
            @location(1) normal: vec3<f32>,
@@ -34,7 +36,10 @@ fn vs_main(@location(0) pos: vec3<f32>,
     let world = m * vec4<f32>(pos, 1.0);
     // Return the light-space clip position. The epilogue's
     // ADJUST_COORDINATE_SPACE negates y in the generated SPIR-V.
-    return light.light_view_proj * world;
+    // Proxy instances use rotation and uniform scale. The plane slope
+    // is invariant to the length of the transformed normal.
+    let n = mat3x3<f32>(i_col0.xyz, i_col1.xyz, i_col2.xyz) * normal;
+    return plane_position(world, n);
 }
 
 // Depth-only: the rasterizer writes the interpolated light-space

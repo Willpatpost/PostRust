@@ -12352,6 +12352,103 @@ include the original failure and the unchanged threshold.
   an explicit rendering choice. Other hardware can quantize again. This
   measurement covers the M1 and makes no cross-device pixel identity claim.
 
-The two shader source changes account for the two new SPIR-V digests.
+At `839775ce` the two shader source changes account for two SPIR-V digests.
 The shared plane helper adds one file and the world entry adds one entry
 point. The module count, emitter, fixtures and acceptance thresholds stay fixed.
+
+## Pusher review corrections
+
+[Local candidate and measurements](../MVP-PUSHER-INTEGRATION.md#local-review-candidate)
+for the review of `5ceaf01b`. The earlier M1 recovery is owner-reported; the
+current candidate has separately regenerated local evidence. Independent
+physical acceptance and merge remain on hold. Tested source tree:
+`b23fb836b15185142da27997b6c9d105c7359ece`.
+
+- **Restoration.** Validating only import or duplication misses the room
+  that exists when undo or redo restores an object. Check the complete
+  successor before appending any reference change. Count one placement per
+  object with direct or inherited skin references, including both on the same
+  object. Unused definitions do not count. Keep transform-only saves and
+  project opening independent of this check, including for a seeded legacy
+  conflict. The history entry remains available when a conflict refuses.
+  Default and SQLite-only tests exercise the feature-independent rule.
+- **Redo.** Compare attachment rows held by both revisions rather than
+  inferring intent from collection lengths. An accepted edit to an existing
+  object's direct references or instance binding, or an existing definition's
+  references, clears redo. Combined attachment/removal successors remain
+  visible, while creations, removals, restorations and same-count structural
+  replacements keep their own structural history. New and reused sign
+  bindings are covered. Refused and uncertain appends preserve the known-good
+  document and redo branch; only acceptance invalidates it.
+- **Shadows.** Use the same projection for all three normal-bearing casters.
+  Rotation and uniform scale transform the vehicle normal. The shared shader
+  admits bounded clip coordinates, nondegenerate orthogonal rows and a
+  usable normal before integer conversion or division. Otherwise it returns
+  the original projection. The position-only world path remains the exact
+  `light.light_view_proj * vec4(pos, 1.0)` direct projection. The three digest
+  changes follow the shared guard and instanced entry change.
+- **Oracle and device coverage.** The typed-IR oracle evaluates the actual
+  `steps`, `scaled`, `shift`, `snapped`, `delta`, `dz`, `depth` and returned
+  `vec4` initializers. An off-grid known answer requires nonzero delta and
+  `dz`, checks integer conversion and uniform-scale invariance, and exercises
+  inner fallback and nonfinite/degenerate inputs. A separate populated-device
+  regime compares noncardinal, non-unit-scale vehicles with the CPU raycaster
+  without changing the pinned rest/walk regimes or their `1e-5` tolerance.
+- **Evidence.** The logging-only `5ceaf01b` tree
+  `08bc53384e49d62dd8a530643dac3a3f4872bb55` and candidate produced
+  bit-identical rows for all 152 Pusher depth comparisons. The standalone
+  checker recomputed maximum error `2.384185791015625e-07` and rejected a
+  flipped-bit control. This is regenerated local evidence, not owner
+  acceptance. Same-device backup is not independent failure-domain
+  protection; hosted CI, listening review and physical sign-off remain open.
+
+## PERSIST-RACE creation gate and manual recovery
+
+2026-12-31, on `mvp/pusher-integration`. The owner authorized a local fix for
+an independent bootstrap race found during sidecar-driven heavy-G1 evidence
+collection; no commit, push, or merge is authorized by this record.
+
+**Authorization update (2026-12-31 UTC).** The owner subsequently authorized
+committing and pushing `mvp/pusher-integration` to `origin` to run hosted CI.
+That supersedes only this record's earlier no-push restriction; independent
+physical acceptance and merge remain separate holds.
+
+**Finding.** `open_bound_creating_at` snapshotted sidecar existence before
+acquiring the sidecar lock. A competitor could observe the new sidecar before
+its creator locked it, win the lock, and reject the absent data file as prior
+journal life. Parallel stress reproduced the failure; sequential controls and
+isolated retries did not disprove it. The defect is in committed
+`engine-persist`, not in the Pusher editor/shader changes.
+
+**Options considered.** Merely moving the existence read after `open_lock_file`
+would mistake this call's own new sidecar for prior life. Automatic stale-gate
+removal based on data-file existence was also rejected after stress produced
+`remove_dir NotFound`, live-gate deletion/ABA, and a retry path that could bypass
+the deadline. Atomic ownership-checked cleanup would require a new locking
+primitive and cross-platform proof, so it was not adopted.
+
+**Selected protocol.**
+
+1. Acquire an atomic `create_dir` creation gate before the sidecar existence
+   snapshot or lock-file creation.
+2. Release that gate immediately after sidecar lock acquisition and before any
+   data-file work. The existing sidecar lock then serializes data creation and
+   admission, so cleanup cannot make a durable journal success ambiguous.
+3. Use one bounded timeout on every acquisition path. Stale gates are never
+   removed automatically and return `Busy` naming the gate.
+4. After confirming quiescence, an owner may explicitly remove the stale gate
+   and retry ordinary adoption or refusal on the preserved bytes. Complete
+   journals therefore remain recoverable without automatic deletion or any
+   journal-byte rewrite.
+5. Report lock and cleanup failures together when both occur. Cleanup happens
+   before data-file work, and gate namespace operations are not durability
+   evidence; the journal's existing parent-sync sequence is unchanged.
+6. Keep independent pre-sidecar and post-data-create/header seam arms. The
+   original scenario still proves an existing zero-byte data file with the
+   header unpublished; the new scenario proves no sidecar is visible before
+   gate release.
+
+The deterministic battery covers the original race, gate contention, stale
+complete and empty roots, cleanup failure before data creation, and simultaneous
+lock/cleanup failure. Final parallel and sequential stress records are retained
+with the candidate's regenerated evidence manifest.

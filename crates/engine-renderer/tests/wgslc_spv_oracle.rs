@@ -3,10 +3,10 @@
 //!
 //! For every module build.rs emits, engine-wgslc emits it TWICE — the
 //! bytes must be identical (the determinism proof) — and the SHA-256
-//! digest must equal the recorded pin. Seventeen modules use naga-emitted
+//! digest must equal the recorded pin. Sixteen modules use naga-emitted
 //! build outputs at main `f16d55d3` (the E6-4 qualification proved the
 //! emitter byte-identical to the pinned naga 29.0.4's spv-out for the
-//! original corpus). Coverage bloom, both smooth variants and both
+//! original corpus). Coverage bloom, both smooth variants and three
 //! plane-corrected shadow variants use engine-wgslc pins with spirv-val
 //! and physical presentation checks.
 //!
@@ -145,7 +145,7 @@ const PIN_DIGESTS: &[(&str, &str)] = &[
     ),
     (
         "variants/shadow_depth.wgsl",
-        "4c86217b798ad58a323309efb1800d83949046781734a9c9c92b88425a000e23",
+        "31da25013ba06c40ba3723274d3b3e18dc7f89f91d68d960f69b2ef258556334",
     ),
     (
         "variants/lit_scene_shadowed.wgsl",
@@ -181,13 +181,15 @@ const PIN_DIGESTS: &[(&str, &str)] = &[
     ),
     (
         "variants/shadow_depth_skinned.wgsl",
-        "95f8541b4906a7790609ee7509a7d6063e07b3c6532e1c52cbb781e041908d0f",
+        "cc3ecff1760f98cf7fa6e3f613339c7ad591716eda6c56dd26508373283aaa97",
     ),
     (
         "variants/shadow_depth_instanced.wgsl",
-        "ca98e1bab380f8b0741853398ae3a8a09212de08bb8482641259583f7270d9e6",
+        "b43bba6aa42a8ee42cc03917a2bc6eda9529365a8b4c74e45530fd857ab4acd2",
     ),
 ];
+
+mod shadow_plane;
 
 fn main() {
     let mut failures = 0usize;
@@ -204,6 +206,9 @@ fn main() {
 
     for (label, source) in &modules {
         let our_module = engine_wgslc::parse_with_name(label, source).unwrap();
+        if label.starts_with("variants/shadow_depth") {
+            shadow_plane::check(&our_module);
+        }
         let first = engine_wgslc::emit(&our_module, source).unwrap();
         let second = engine_wgslc::emit(&our_module, source).unwrap();
         if first != second {

@@ -769,6 +769,9 @@ pub fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
     // between the poses is compared at BOTH poses; the GPU maps
     // differ on at least the moved cast.
     let extent = rest_map.extent;
+    // Opt-in audit trail. Preserve the exact compared f32 values so a
+    // reviewer can recompute every error without reading rounded floats.
+    let trace = std::env::var_os("POSTRUST_SHADOW_TEXELS").is_some();
     let mut cpu_differing = 0usize;
     let mut gpu_differing = 0usize;
     let mut compared = 0usize;
@@ -794,10 +797,17 @@ pub fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
             // The moved cast's depths are correct at BOTH poses
             // (the find-14 discipline: reject nonfinite or
             // out-of-range GPU depth first).
-            for (gpu, expected) in [
-                (rest_map.depths[index], at_rest.depth),
-                (pushed_map.depths[index], pushed.depth),
+            for (pose, gpu, expected) in [
+                ("rest", rest_map.depths[index], at_rest.depth),
+                ("push", pushed_map.depths[index], pushed.depth),
             ] {
+                if trace {
+                    println!(
+                        "texel,{x},{y},{pose},{:08x},{:08x}",
+                        expected.to_bits(),
+                        gpu.to_bits()
+                    );
+                }
                 assert!(
                     gpu.is_finite() && (0.0..=1.0 + 1e-6).contains(&gpu),
                     "texel ({x},{y}): the GPU depth {gpu} is out of range"

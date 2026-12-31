@@ -7462,12 +7462,25 @@ pub(super) mod tests {
             .read_cooked_texture(&active)
             .expect("the store serves the active sign");
 
+        // A no-op and a refused edit preserve the pending redo. A new
+        // sign binding must invalidate it after the append succeeds.
+        let service = &mut editor_probe_state(&mut hub).service;
+        service.move_object(crate_id, [1., 0., 0.]).unwrap();
+        assert!(service.undo().unwrap().applied);
+        assert_eq!(
+            service.bind_sign(crate_id, first.reference).unwrap(),
+            definition_one
+        );
+        assert!(service.bind_sign(u64::MAX, second.reference).is_err());
+        assert!(service.can_redo());
+
         // THE SWITCH through the SAME keys: the second identity becomes
         // the active assignment through the same shared command.
         hub.apply(Action::BindSign);
         hub.text(&second.reference.hash.hex());
         hub.apply(Action::ConfirmBind);
         assert!(hub.error.is_none(), "{:?}", hub.error);
+        assert!(!editor_probe_state(&mut hub).service.can_redo());
         hub.apply(Action::Save);
         hub.apply(Action::Close);
         hub.opened_project(ProjectService::open(&dir));
@@ -7524,6 +7537,14 @@ pub(super) mod tests {
             Some((definition_two, second.reference))
         );
 
+        // Reusing an existing sign definition is an attachment edit too.
+        {
+            let service = &mut editor_probe_state(&mut hub).service;
+            service.move_object(crate_id, [2., 0., 0.]).unwrap();
+            assert!(service.undo().unwrap().applied);
+            assert!(service.can_redo());
+        }
+
         // THE PRESET KEYBOARD DOOR: Down/Down/Up selects the first readable
         // definition, Enter confirms it through the same command, and the
         // alternating switch reuses rather than minting a definition.
@@ -7557,6 +7578,7 @@ pub(super) mod tests {
         );
         hub.apply(Action::ConfirmBind);
         assert!(hub.error.is_none(), "{:?}", hub.error);
+        assert!(!editor_probe_state(&mut hub).service.can_redo());
         {
             let Screen::Project(state) = &hub.screen else {
                 panic!()

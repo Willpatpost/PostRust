@@ -661,7 +661,7 @@ impl ProjectService {
                 "the save would produce a revision the project cannot reopen: {error}"
             ))
         })?;
-        self.validate_revision_references(document)?;
+        let attachment_changed = self.validate_revision_references(document)?;
         self.runtime
             .assert_authoritative()
             .map_err(ServiceError::Refusal)?;
@@ -671,15 +671,14 @@ impl ProjectService {
             self.runtime.spine.clock().as_u64(),
         )
         .map_err(ServiceError::Refusal)?;
+        #[cfg(feature = "presentation")]
+        if attachment_changed && matches!(outcome, AppendOutcome::Accepted { .. }) {
+            self.ops.clear_redo();
+        }
+        #[cfg(not(feature = "presentation"))]
+        let _ = attachment_changed;
         self.absorb_outcome(document, &outcome);
         Ok(outcome)
-    }
-
-    /// An accepted new attachment forks history even though it creates
-    /// no undo step. Restoring the old branch could add a second player.
-    #[cfg(feature = "presentation")]
-    pub(super) fn asset_attached(&mut self) {
-        self.ops.clear_redo();
     }
 
     /// A directly saved translation is the same revision-level undo

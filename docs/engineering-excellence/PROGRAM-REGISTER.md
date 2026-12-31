@@ -45,16 +45,28 @@ Based on `0c7e6c72ac710c649bb766569095e48bc15e4556` (`origin/main` at branch
 creation). [The MVP plan](../MVP-PUSHER-INTEGRATION.md) records the pusher
 walking skeleton, renderer correctness work, subsystem MVP order, orchestrator
 rules, and M1 baseline runbook. Branch: `mvp/pusher-integration`. Status:
-**Editor corrections and M1 depth check verified locally** (2026-12-31 UTC).
+**Local candidate verified; owner authorized branch push for hosted CI. Independent physical acceptance and merge remain on hold.**
 The [room and evidence](../MVP-PUSHER-INTEGRATION.md#9-play-the-pusher-room)
 cover the bounded GLB importer (`14bebff7`), collider assignment, Play,
 impact and replay (`74508238`), native device legs (`b188539e`) and saved
 room capture plus cross-host pins (`8de68bc3`). The
 [editor and shadow checks](../MVP-PUSHER-INTEGRATION.md#editor-and-shadow-verification)
 at `839775ce` cover redo, selection, duplicate and repair behavior, preview
-limits and M1 depth agreement at the original tolerance. See the
-[decision](DECISIONS.md#pusher-editing-and-shadow-depth) for the projection
-and compatibility limits. Hosted checks and listening review remain open.
+limits and the owner-reported M1 measurements. The independent review of
+`5ceaf01b` requested changes. The [local candidate](../MVP-PUSHER-INTEGRATION.md#local-review-candidate)
+at source tree `b23fb836b15185142da27997b6c9d105c7359ece` addresses the
+reported gaps with regenerated local evidence; focused exact-diff review
+closed the specified findings. The independent `engine-persist` creation race
+is also fixed locally with bounded acquisition and explicit owner-directed
+manual recovery; final stress passed 1,800 parallel and 100 sequential attempts
+with zero failures. The complete patch, including the new shader test module,
+and its fresh-archive reproduction are recorded in
+`/Users/willpatpost/.local/state/opencode/pusher-review-candidate/manifest.json`.
+The owner authorized the branch push on 2026-12-31; exact-head hosted results
+are tracked by [PR #363](https://github.com/Willpatpost/PostRust/pull/363).
+No independent physical acceptance or merge approval is claimed. See the decisions for [Pusher corrections](DECISIONS.md#pusher-review-corrections)
+and [creation-gate recovery](DECISIONS.md#persist-race-creation-gate-and-manual-recovery)
+for guard behavior and custody limitations.
 
 ## Current status — 2026-12-28 (main `5e58d811`)
 

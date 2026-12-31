@@ -2967,27 +2967,18 @@ impl T1Journal {
     /// in this checkpoint); only a COMPLETE matching header with
     /// clean empty history is adopted (F4-R12).
     ///
-    /// (PERSIST-RACE, 2026-12-12) THE CREATION-SERIALIZATION
-    /// ORDERING: the sidecar lock is acquired BEFORE the data file
-    /// is created or opened. The prior order (create the data file,
-    /// then acquire the lock) left a real window two independent CI
-    /// runs hit as a flaky corruption-typed refusal (PR #257 run
-    /// 49014696810 + PR #260 run 49033827799, both the Windows g1
-    /// leg's `the_concurrent_creation_is_race_safe`): a competing
-    /// attempt could acquire the sidecar lock inside the creator's
-    /// create→lock gap and read the not-yet-initialized empty file
-    /// through the fail-closed preserved-evidence arm — a live
-    /// creator's mid-creation state surfaced as corruption. With
-    /// the creation UNDER the serialization boundary, a competing
-    /// attempt holding the lock can only observe (a) no data file —
-    /// it becomes the creator itself — or (b) a file whose previous
-    /// lock holder already completed: a complete header (adopted)
-    /// or genuinely preserved evidence (the fail-closed refusal,
-    /// which can now never fire on a live creator's mid-creation
-    /// state). A live creator is waited out by the lock's blocking
-    /// acquisition (the two-second Busy timeout — the protocol's
-    /// standing typed contention signal), never misread as
-    /// corruption.
+    /// (PERSIST-RACE, 2026-12-31) CREATION-GATE ORDERING: an atomic
+    /// `create_dir` gate is acquired BEFORE the sidecar existence
+    /// snapshot and lock-file creation, then released immediately
+    /// after lock acquisition and BEFORE any data-file work. This
+    /// closes the sidecar-create→try_lock window without making gate
+    /// cleanup part of durable journal success. Every acquisition uses
+    /// the same bounded timeout. Stale gates are never removed
+    /// automatically: after confirming quiescence, an owner may remove
+    /// the gate explicitly and retry normal adoption or refusal on the
+    /// preserved bytes. Gate namespace operations are not durability
+    /// evidence and need no parent sync; the journal's existing sync
+    /// sequence is unchanged.
     pub(crate) fn open_bound_creating_at(
         path: &Path,
         founding: &crate::hash::Hash,
@@ -2996,26 +2987,15 @@ impl T1Journal {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| io_err("create journal dir", path, e))?;
         }
-        // (R11-A) THE PRIOR-LIFE EVIDENCE READ — taken BEFORE this
-        // call can create the sidecar itself: the sidecar lock file
-        // is created once, never unlinked, and outlives any journal
-        // data at the path — its presence with no data file means
-        // prior journal life (a journal was removed, or a creator
-        // died or errored out between the sidecar creation and the
-        // data creation — a lock failure or contention timeout after
-        // the sidecar file was created, a data-create error, or
-        // process death; either way an unintelligible prior state,
-        // never a fresh target; the conservative Option B recovery
-        // policy owns them all). The read precedes the lock
-        // acquisition because the acquisition itself creates the
-        // sidecar at a fresh root — this call's own sidecar must
-        // never be mistaken for prior life. A CONCURRENT creator's
-        // sidecar is harmless here: a live creator holds the
-        // sidecar's lock across its whole creation, so this call
-        // blocks at the acquisition below and reads the data
-        // existence only after the creator completed — the
-        // prior-life arm below cannot fire on a live creator's
-        // mid-creation state.
+        let gate = CreationGate::acquire(path)?;
+        #[cfg(feature = "crash-test-seams")]
+        creation_gap_seam::pause_creator_before_sidecar();
+        // (R11-A) THE PRIOR-LIFE EVIDENCE READ — taken UNDER the
+        // creation gate acquired above. No competing creator can create
+        // the sidecar before this snapshot. This call's own sidecar is
+        // created only by the lock acquisition below, after the read, so
+        // it is never mistaken for prior life. A competitor waits for the
+        // gate and then the sidecar lock, observing only completed evidence.
         let sidecar_preexists = sidecar_lock_exists(path);
         // (PERSIST-RACE) THE CREATION-SERIALIZATION REORDER: the
         // sidecar lock FIRST (see the method doc — the create→lock
@@ -3025,7 +3005,18 @@ impl T1Journal {
         // creation — creator death or an error return in that window
         // (e.g. the data create_new failure arm below) — not creator
         // death alone.)
-        let lock = open_lock_file(path)?;
+        let lock = match open_lock_file(path) {
+            Ok(lock) => lock,
+            Err(primary) => {
+                return match gate.release() {
+                    Ok(()) => Err(primary),
+                    Err(cleanup) => Err(creation_gate_dual_error(path, primary, cleanup)),
+                };
+            }
+        };
+        // The gate is released before any data-file work. A cleanup
+        // failure therefore cannot make a durable journal success ambiguous.
+        gate.release()?;
         // The data-existence read is now UNDER the lock —
         // authoritative: no creator is mid-flight.
         let data_preexists = path.exists();
@@ -4039,6 +4030,94 @@ pub fn hold_publication_lock(path: &Path) -> Result<PublicationLockGuard, Journa
     })
 }
 
+/// Atomic serialization for bound-journal creation. The gate covers only
+/// the sidecar existence snapshot and lock acquisition, closing the
+/// sidecar-create→try_lock window before any data-file work. Stale gates
+/// are never removed automatically: every acquisition shares one bounded
+/// timeout, and recovery requires an explicit owner action after confirming
+/// that no creator is live. Journal evidence is never rewritten.
+struct CreationGate {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl CreationGate {
+    fn path(path: &Path) -> PathBuf {
+        let mut name = path
+            .file_name()
+            .map(std::ffi::OsStr::to_os_string)
+            .unwrap_or_else(|| std::ffi::OsString::from("journal"));
+        name.push(".creating");
+        path.with_file_name(name)
+    }
+
+    fn acquire(path: &Path) -> Result<Self, JournalError> {
+        use std::time::{Duration, Instant};
+
+        const TIMEOUT: Duration = Duration::from_secs(2);
+        let gate = Self::path(path);
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            match fs::create_dir(&gate) {
+                Ok(()) => {
+                    return Ok(Self {
+                        path: gate,
+                        armed: true,
+                    });
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    #[cfg(feature = "crash-test-seams")]
+                    creation_gap_seam::note_creation_gate_contended();
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return Err(JournalError::Busy { path: gate });
+                    }
+                    std::thread::sleep((deadline - now).min(Duration::from_millis(10)));
+                }
+                Err(error) => return Err(io_err("create journal creation gate", &gate, error)),
+            }
+        }
+    }
+
+    fn release(mut self) -> Result<(), JournalError> {
+        // Do not retry a failed removal: the error is returned and the stale
+        // gate makes the next acquisition fail closed.
+        self.armed = false;
+        fs::remove_dir(&self.path)
+            .map_err(|error| io_err("remove journal creation gate", &self.path, error))
+    }
+}
+
+impl Drop for CreationGate {
+    fn drop(&mut self) {
+        if self.armed {
+            // Unwind cleanup only. Explicit release reports removal errors;
+            // a stale gate is safer than silently retrying or deleting evidence.
+            let _ = fs::remove_dir(&self.path);
+        }
+    }
+}
+
+fn creation_gate_dual_error(
+    path: &Path,
+    primary: JournalError,
+    cleanup: JournalError,
+) -> JournalError {
+    let kind = match &primary {
+        JournalError::Busy { .. } => io::ErrorKind::WouldBlock,
+        JournalError::Io { source, .. } => source.kind(),
+        _ => io::ErrorKind::Other,
+    };
+    JournalError::Io {
+        op: "open journal lock and release creation gate",
+        path: path.display().to_string(),
+        source: io::Error::new(
+            kind,
+            format!("{primary}; creation-gate cleanup also failed: {cleanup}"),
+        ),
+    }
+}
+
 /// (R11-A) Whether the sidecar lock file exists at the path (the
 /// prior-journal-life evidence: created once, never unlinked — its
 /// presence with no data file means a journal was removed).
@@ -4159,6 +4238,8 @@ pub mod creation_gap_seam {
     /// controlled interleaving.
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Mode {
+        /// The creating attempt parked before sidecar creation.
+        CreatorBeforeSidecar,
         /// The creating attempt: parks once immediately after
         /// obtaining creation ownership (the data file created, the
         /// bound header not yet written).
@@ -4206,6 +4287,9 @@ pub mod creation_gap_seam {
         /// Its sidecar-lock attempt found the lock held — a live
         /// creator holds the serialization boundary.
         LockContended,
+        /// Its creation-gate attempt found the atomic gate held before
+        /// any sidecar became visible.
+        CreationGateContended,
     }
 
     /// The header state a competing attempt's admission read
@@ -4241,6 +4325,12 @@ pub mod creation_gap_seam {
     /// the creating thread's first action.
     pub fn arm_creator() {
         ARMED.with(|armed| armed.set(Some(Mode::Creator)));
+    }
+
+    /// Arms the calling thread to park before sidecar creation,
+    /// independently of the original post-data-create/header arm.
+    pub fn arm_creator_before_sidecar() {
+        ARMED.with(|armed| armed.set(Some(Mode::CreatorBeforeSidecar)));
     }
 
     /// Arms the calling thread as the scenario's COMPETING attempt —
@@ -4297,14 +4387,7 @@ pub mod creation_gap_seam {
         PARKS.load(Ordering::SeqCst)
     }
 
-    /// The creator's park point (engine-internal): parks the calling
-    /// thread inside the create→header-publication gap when THIS
-    /// thread armed the creator mode; the arm is consumed (exactly
-    /// one park).
-    pub(crate) fn pause_creator() {
-        if ARMED.with(|armed| armed.get()) != Some(Mode::Creator) {
-            return;
-        }
+    fn park() {
         ARMED.with(|armed| armed.set(None));
         PARKS.fetch_add(1, Ordering::SeqCst);
         let mut handshake = HANDSHAKE.lock().unwrap();
@@ -4321,6 +4404,24 @@ pub mod creation_gap_seam {
         }
     }
 
+    /// Parks the original post-data-create/header-gap creator. This arm is
+    /// independent of the pre-sidecar arm, so one cannot displace the other.
+    pub(crate) fn pause_creator() {
+        if ARMED.with(|armed| armed.get()) != Some(Mode::Creator) {
+            return;
+        }
+        park();
+    }
+
+    /// Parks the creator after creation-gate acquisition but before
+    /// sidecar existence is inspected or the sidecar is created.
+    pub(crate) fn pause_creator_before_sidecar() {
+        if ARMED.with(|armed| armed.get()) != Some(Mode::CreatorBeforeSidecar) {
+            return;
+        }
+        park();
+    }
+
     /// The competitor's lock-contention report (engine-internal):
     /// records the first boundary event when THIS thread armed the
     /// competitor mode and its sidecar-lock attempt found the lock
@@ -4332,6 +4433,19 @@ pub mod creation_gap_seam {
         let mut handshake = HANDSHAKE.lock().unwrap();
         if handshake.competitor_progress.is_none() {
             handshake.competitor_progress = Some(CompetitorProgress::LockContended);
+        }
+        SIGNAL.notify_all();
+    }
+
+    /// Records the competitor's first creation-gate contention before
+    /// any sidecar becomes visible (engine-internal).
+    pub(crate) fn note_creation_gate_contended() {
+        if ARMED.with(|armed| armed.get()) != Some(Mode::Competitor) {
+            return;
+        }
+        let mut handshake = HANDSHAKE.lock().unwrap();
+        if handshake.competitor_progress.is_none() {
+            handshake.competitor_progress = Some(CompetitorProgress::CreationGateContended);
         }
         SIGNAL.notify_all();
     }

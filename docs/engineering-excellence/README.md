@@ -9,7 +9,7 @@ also preserves the historical setup and orchestration instructions.
 
 | Question | Record |
 | --- | --- |
-| How do I play the Pusher room and reproduce the M1 checks? | [Controls, replay and M1 depth results](../MVP-PUSHER-INTEGRATION.md#9-play-the-pusher-room) |
+| How do I play the Pusher room and reproduce the M1 checks? | [Controls, replay and the M1 acceptance hold](../MVP-PUSHER-INTEGRATION.md#9-play-the-pusher-room) |
 | How do I inspect the street lights, walk collision and 4K frame times? | [Marquee street](DECISIONS.md#marquee-street) |
 | How does bloom handle thin lights and odd-sized windows? | [Coverage filter and GPU timings](DECISIONS.md#coverage-bloom) |
 | How can a script add a box, inspect saved objects and check a route? | [Room example](../../README.md#build-and-check-a-room-from-the-command-line), [contract and verification](ENGINE-READINESS.md#scripted-scene-editing) |
@@ -33,7 +33,7 @@ also preserves the historical setup and orchestration instructions.
 | Which dependencies may change? | [Elimination order, census and Vulkan migration](FUTURE-SCRIPTING-AND-DEPS.md) |
 | How do we qualify a build? | [Portable distribution](ALPHA-PORTABLE.md) and [hardware checklist](ALPHA-PORTABLE.md#windows-and-gpu-checklist) |
 | How do I use the editor? | [Editor roadmap](../EDITOR-ROADMAP.md) and [user guides](../README.md) |
-| How is historical evidence retained and retrieved? | [D2-S-07 evidence retention](EVIDENCE-RETENTION.md), including the absent-package manifest and fresh-reviewer procedure |
+| How is historical evidence retained and retrieved? | [D2-S-07 evidence retention](EVIDENCE-RETENTION.md), including the package manifest, absent-package register and fresh-reviewer procedure |
 
 ## Foundations review
 
@@ -78,8 +78,10 @@ Run `cargo fmt --all -- --check` and then strict workspace Clippy as
 separate commands. Run the [feature and save checks](DECISIONS.md#feature-coverage-and-reproduction)
 and `bash scripts/ci-docs-gate.sh`. Avoid launching differently featured
 builds against an executable used by a running integration test. Only the
-owner's physical rig can qualify the device-specific checks. Keep the
-side-branch CI trigger decision with the owner.
+owner's physical rig can qualify the device-specific checks. The owner
+authorized the side-branch CI push on 2026-12-31; exact-head hosted results
+are tracked by [PR #363](https://github.com/Willpatpost/PostRust/pull/363) and
+the [local review candidate](../MVP-PUSHER-INTEGRATION.md#local-review-candidate).
 
 ## Document history
 

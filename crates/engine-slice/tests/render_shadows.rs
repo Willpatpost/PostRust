@@ -42,7 +42,9 @@
 //! WALK (the oracle is pose-agnostic: the occluders are built from
 //! the same evaluated blocks the renderer draws from), with the
 //! rest-vs-walked differential proving the shadows move with the
-//! crowd.
+//! crowd. A separate transformed-vehicle regime checks noncardinal
+//! rotation and non-unit uniform scale without changing those pinned
+//! rest/walk fixtures or their census expectations.
 
 use engine_renderer::lit_scene::{
     LightParams, Material, day_preset, intersection_boxes, lit_surface_color, materials,
@@ -62,6 +64,10 @@ use engine_slice::corner_scene::corner_bounds;
 
 // The host allocation counter test-support module (finding 10's
 // missing gate; tests/common/ — not a standalone test target).
+#[cfg(test)]
+mod common;
+#[cfg(not(test))]
+#[path = "../tests/common/mod.rs"]
 mod common;
 
 /// The binary's SDL serialization (the engine-shell test pattern —
@@ -918,7 +924,7 @@ fn shadow_map_depths_match_the_raycaster_and_pixels_gate() {
 /// draws from — `NpcOccluder::new` per npc with the pose blocks
 /// supplied to the render, `VehicleOccluder::new` per vehicle (the
 /// oracle is pose-agnostic: it reads whatever blocks the renderer
-/// read). Two regimes:
+/// read). Two pinned rest/walk regimes, plus a separate transformed regime:
 ///
 /// - REST: every npc at the bit-exact rest block. MEASURED
 ///   CPU-side at this tree (the stage-5 census, the expectation
@@ -964,9 +970,8 @@ fn shadow_map_depths_match_the_raycaster_and_pixels_gate() {
 /// texels — the sedan's 1.9×4.4 m body) carries the populated
 /// depth pipeline's submission at map scale.
 ///
-/// THE TOLERANCE: `POPULATED_MAP_TOLERANCE` (3.0e-7, corrected from
-/// the first device measurement — see its comment for run
-/// 45493567733's per-class census and the placeholder-pin record).
+/// THE TOLERANCE: `POPULATED_MAP_TOLERANCE` (1.0e-5, the owner-ratified
+/// cross-platform value and measurement history recorded above).
 ///
 /// THE COMPARISON SKIPS (and counts) texels whose hit sits within
 /// 1.5 texels of its surface's edges — Buildings and Ground through
@@ -974,9 +979,7 @@ fn shadow_map_depths_match_the_raycaster_and_pixels_gate() {
 /// the expectation's AUTHORED-frame local hit and bounds (the same
 /// min-edge form; wheel hits carry the bounding box, the oracle's
 /// documented conservative margin).
-#[test]
-#[ignore = "requires SDL_VIDEODRIVER=offscreen and a software Vulkan ICD (lavapipe); the dev pod needs the user-local ICD setup (see render_overflow)"]
-fn populated_shadow_map_matches_the_raycaster() {
+fn populated_shadow_map_matches_the_raycaster_impl() {
     let _guard = sdl_lock();
     let mut app = ShellApp::new(ShellConfig {
         title: "Era-2 populated shadow map".into(),
@@ -1243,6 +1246,80 @@ fn populated_shadow_map_matches_the_raycaster() {
     }
     println!("warmed populated-shadowed allocations: {warm:?}");
 
+    // A separate transformed regime leaves every pinned rest/walk census
+    // untouched while exercising the plain instanced path with noncardinal
+    // rotation and non-unit uniform scale against the same CPU raycaster.
+    let mut transformed_vehicles = vehicle.clone();
+    transformed_vehicles[0].transform.turn = 12_345;
+    transformed_vehicles[0].transform.scale = 1.75;
+    transformed_vehicles[1].transform.turn = 54_321;
+    transformed_vehicles[1].transform.scale = 0.75;
+    let transformed = ProxyPopulation {
+        instance_generation: 0,
+        pose_generation: 0,
+        npc: &npc,
+        npc_poses: &rest_blocks,
+        npc_material: 1,
+        vehicle: &transformed_vehicles,
+        vehicle_material: 2,
+        rain: &[],
+        rain_material: 0,
+    };
+    renderer.request_shadow_map_capture().unwrap();
+    let transformed_frame = renderer
+        .submit_frame(corner_submission(
+            &matrix,
+            eye,
+            light,
+            Some(BIAS),
+            corner_bounds(),
+            Some(transformed),
+            None,
+            false,
+            None,
+            size,
+        ))
+        .unwrap();
+    assert!(transformed_frame.presented);
+    let transformed_map = renderer.take_shadow_map_capture().unwrap().unwrap();
+    let transformed_occluders: Vec<_> = transformed_vehicles
+        .iter()
+        .map(shadows::VehicleOccluder::new)
+        .collect();
+    let transformed_census = compare_map_populated(
+        &cascade,
+        boxes,
+        &rest_occluders,
+        &transformed_occluders,
+        &transformed_map,
+        POPULATED_MAP_TOLERANCE,
+        1.5,
+    );
+    let transformed_differ = map
+        .depths
+        .iter()
+        .zip(transformed_map.depths.iter())
+        .filter(|(a, b)| (**a - **b).abs() > 1e-4)
+        .count();
+    println!(
+        "transformed vehicles: {} compared, {} mismatches, max |Δdepth| {:.2e}, \
+         {transformed_differ} map texels changed from rest",
+        transformed_census.vehicle.compared,
+        transformed_census.mismatches(),
+        transformed_census.vehicle.max_error,
+    );
+    assert!(transformed_census.vehicle.compared >= 200);
+    assert!(
+        transformed_differ > 0,
+        "the transformed fixture must move the map"
+    );
+    assert_eq!(
+        transformed_census.mismatches(),
+        0,
+        "rotated and scaled instances match the CPU raycaster (max |Δdepth| {:.2e})",
+        transformed_census.max_error()
+    );
+
     assert_eq!(
         renderer.stats().validation_errors,
         0,
@@ -1250,10 +1327,26 @@ fn populated_shadow_map_matches_the_raycaster() {
         renderer.stats().recent_validation
     );
     println!(
-        "populated shadow-map gate: rest and frame-33 walk both match the populated \
-         raycaster within {:.2e} ({} + {} compared texels), the walk moves {differ} map texels",
-        POPULATED_MAP_TOLERANCE, rest_census.compared, walked_census.compared
+        "populated shadow-map gate: rest, frame-33 walk and transformed vehicles match the \
+         populated raycaster within {:.2e} ({} + {} compared texels), the walk moves {differ} \
+         map texels, and {} transformed vehicle texels match",
+        POPULATED_MAP_TOLERANCE,
+        rest_census.compared,
+        walked_census.compared,
+        transformed_census.vehicle.compared
     );
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires SDL_VIDEODRIVER=offscreen and a software Vulkan ICD (lavapipe); the dev pod needs the user-local ICD setup (see render_overflow)"]
+fn populated_shadow_map_matches_the_raycaster() {
+    populated_shadow_map_matches_the_raycaster_impl();
+}
+
+#[cfg(not(test))]
+pub fn run_populated_shadow_map_matches_the_raycaster() {
+    populated_shadow_map_matches_the_raycaster_impl();
 }
 
 /// The populated gate's census floors (the vacuous-gate guard, per
