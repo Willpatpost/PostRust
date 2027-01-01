@@ -12,6 +12,15 @@
 //! door; `--app` remains the explicit hub route). All logic lives here
 //! so tests drive the same code paths without spawning a process.
 
+// Only the crash-test build can stop without running destructors. The
+// subprocess oracle uses a distinct exit code to detect a missed boundary.
+#[cfg(all(feature = "sqlite", feature = "crash-test-seams"))]
+fn interrupt_publication(phase: &str) {
+    if std::env::var_os("POSTRUST_TEST_PROJECT_EXIT").is_some_and(|value| value == phase) {
+        std::process::exit(86);
+    }
+}
+
 pub mod admitted_skin;
 // Replay and mesh import can operate without a project store.
 #[cfg(not(feature = "sqlite"))]

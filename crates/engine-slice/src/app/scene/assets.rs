@@ -621,11 +621,15 @@ fn publish_asset(
         trip_publication_fault(PublicationFault::Publication)
             .map_err(|source| io_error("publish the asset", source))?;
         let path = asset_path(root, hash);
+        #[cfg(feature = "crash-test-seams")]
+        crate::interrupt_publication("import-before-rename");
         fs::rename(&temp, &path).map_err(|source| AssetError::Io {
             op: "publish the asset",
             path: path.display().to_string(),
             source,
         })?;
+        #[cfg(feature = "crash-test-seams")]
+        crate::interrupt_publication("import-after-rename");
         sync_assets_directory(dir).map_err(|source| AssetError::Io {
             op: "sync the assets directory",
             path: dir.display().to_string(),

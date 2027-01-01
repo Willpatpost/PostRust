@@ -665,12 +665,18 @@ impl ProjectService {
         self.runtime
             .assert_authoritative()
             .map_err(ServiceError::Refusal)?;
+        #[cfg(feature = "crash-test-seams")]
+        crate::interrupt_publication("import-before-append");
         let outcome = scene::save_document(
             &mut self.writer,
             document,
             self.runtime.spine.clock().as_u64(),
         )
         .map_err(ServiceError::Refusal)?;
+        #[cfg(feature = "crash-test-seams")]
+        if matches!(outcome, AppendOutcome::Accepted { .. }) {
+            crate::interrupt_publication("import-before-ack");
+        }
         #[cfg(feature = "presentation")]
         if attachment_changed && matches!(outcome, AppendOutcome::Accepted { .. }) {
             self.ops.clear_redo();

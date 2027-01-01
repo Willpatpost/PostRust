@@ -990,3 +990,41 @@ The filtered fix changes indexed vertex payload from 4,559,232 to
 is 6,790,464 bytes. No frame-time or general device guarantee follows
 from this test. Keep independent review and the separate Pusher shadow
 acceptance pending.
+
+### M1 interruption and retention checks
+
+The [recovery test](../crates/engine-slice/tests/cli_corpus/pusher_recovery.rs)
+closes each disposable source before starting a child. An exit code of
+86 marks a selected interruption without running Rust destructors. These
+controls require `crash-test-seams`. Run the parent through Cargo. Never
+arm a child against a real project.
+
+| Child exits | Required state on reopen |
+| --- | --- |
+| Immediately before asset rename | No file at the skin identity. Previous document and head. |
+| After rename or before scene append | Complete skin file. Previous document and head. |
+| After accepted append, before or after the caller sees success | Complete skin and new head. Repeating the import preserves that head. |
+| Either side of manifest publication, first restore asset rename and final restore directory sync | Preserve the original backup checks. Never overwrite partial destinations. Retry into an empty logical root. |
+
+The removal of the only object using the static art now precedes 127
+player moves. The restored project must undo all 128 edits, verify the
+oldest object's asset and redo back to identical scene and replay bytes.
+One further move in a separate restore evicts that asset from the backup
+inventory while leaving its file alone. This test grants no authority
+to delete unreachable files.
+
+The [SQLite reclamation test](../crates/engine-slice/tests/pp_b3_reclaim.rs)
+pins a read transaction before checkpoint reclamation. It checks the same
+record and content identities through the old and new snapshots. After
+release the original connection must observe the retirement too.
+
+Use the monitored wrapper. Both local intermediate trees below have
+patches against `bf6120b8` in the review archive.
+
+| Tree | Command | Exit | Result |
+| --- | --- | --- | --- |
+| `ef7cde106ef0ffd68eb3eec19b6055de4ac19136` | `cargo test --locked -p engine-slice --features crash-test-seams,test-support --test pp_b3_reclaim --test cli_corpus --test pp_b1_backup -- --test-threads=2` | 0 | Retention and reader changes, 30 + 34 + 34 passed, 0 ignored |
+| `4a7ab007d2b35b102c995ee451df4b12cf7ceac8` | `cargo test --locked -p engine-slice --features crash-test-seams,test-support --test cli_corpus the_joint_acceptance_oracle -- --nocapture` | 0 | Expanded import, backup, restore and retention case passed |
+
+Process exit and concurrent visibility cannot establish power-loss
+durability, sustained disk recovery or permission to use valuable data.
