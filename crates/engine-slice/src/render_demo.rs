@@ -270,15 +270,8 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
         // populations never approach the caps).
         ..Default::default()
     };
-    let mut presentation = crate::presentation::Presentation::open(
-        shell_config,
-        render_config,
-        |app| {
-            app.set_relative_mouse(true);
-            Ok(())
-        },
-        |error| error.to_string(),
-    )?;
+    let mut presentation =
+        crate::presentation::Presentation::captured(shell_config, render_config)?;
     let (app, renderer, _) = presentation.parts();
     renderer.set_overlay_enabled(options.overlay);
 

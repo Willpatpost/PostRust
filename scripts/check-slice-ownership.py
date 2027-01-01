@@ -15,11 +15,10 @@ PAIRS = {
     "src/app/hub/pusher_device.rs",
     "src/census/composition.rs",
     "src/encounter_benchmark.rs",
-    "src/persist_demo/presentation.rs",
     "examples/night_market/main.rs",
     "examples/night_market/packing.rs",
     *{f"src/{mode}_demo.rs" for mode in (
-        "combat", "corner", "encounter", "garage", "playable", "player"
+        "combat", "corner", "encounter", "garage"
     )},
 }
 PRODUCT = {

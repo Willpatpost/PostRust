@@ -95,6 +95,13 @@ pub(crate) struct PlayerControls {
 }
 
 impl PlayerControls {
+    /// A rejected binding must leave the pointer uncaptured.
+    pub(crate) fn load_and_capture(app: &mut engine_shell::ShellApp) -> Result<Self, String> {
+        let controls = Self::load()?;
+        app.set_relative_mouse(true);
+        Ok(controls)
+    }
+
     pub(crate) fn load() -> Result<Self, String> {
         fn setting(name: &str) -> Result<Option<String>, String> {
             match std::env::var(name) {

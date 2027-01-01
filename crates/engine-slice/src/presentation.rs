@@ -13,8 +13,26 @@ pub(crate) struct Presentation<T, S = ShellApp, R = Renderer> {
     shell: S,
 }
 
+impl Presentation<()> {
+    /// Free-flight modes capture the pointer before initializing graphics.
+    pub(crate) fn captured(shell: ShellConfig, render: RenderConfig) -> Result<Self, String> {
+        Self::open(shell, render, |app| {
+            app.set_relative_mouse(true);
+            Ok(())
+        })
+    }
+}
+
 impl<T> Presentation<T> {
     pub(crate) fn open(
+        shell: ShellConfig,
+        render: RenderConfig,
+        prepare: impl FnOnce(&mut ShellApp) -> Result<T, String>,
+    ) -> Result<Self, String> {
+        Self::open_with_diagnostic(shell, render, prepare, |error| error.to_string())
+    }
+
+    pub(crate) fn open_with_diagnostic(
         shell: ShellConfig,
         render: RenderConfig,
         prepare: impl FnOnce(&mut ShellApp) -> Result<T, String>,

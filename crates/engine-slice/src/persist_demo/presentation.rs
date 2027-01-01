@@ -5,8 +5,8 @@ use super::{DemoOptions, PersistDemo};
 use crate::sim::SimConfig;
 use crate::soak_evidence::{EvidenceCollector, EvidenceRecord, PersistenceKind, PersistenceSample};
 use crate::soak_scenario::{DEFAULT_STABILIZATION_DEADLINE_SECS, STAGE6_SCENARIO_SEED};
-use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
-use engine_shell::{DriverPreference, ShellApp, ShellConfig};
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig};
+use engine_shell::{DriverPreference, ShellConfig};
 use std::time::Instant;
 
 mod frames;
@@ -49,8 +49,6 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
         target_fps: 60,
         driver: DriverPreference::Real,
     };
-    let mut app = ShellApp::new(shell_config)?;
-    app.set_relative_mouse(true);
 
     // The explicit opt-in (P3): the campaign visualization presents
     // over the Stage-2 demonstration scene, as it always has.
@@ -65,8 +63,9 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
         // populations never approach the caps).
         ..Default::default()
     };
-    let mut renderer =
-        Renderer::new(app.window(), render_config).map_err(|error| error.to_string())?;
+    let mut presentation =
+        crate::presentation::Presentation::captured(shell_config, render_config)?;
+    let (app, renderer, _) = presentation.parts();
     renderer.set_overlay_enabled(options.overlay);
 
     // S6-C1: the evidence collector starts BEFORE the campaign opens
@@ -211,7 +210,7 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
         );
     }
 
-    let run = frames::drive_frames(&mut app, &mut renderer, &mut demo, &options);
+    let run = frames::drive_frames(app, renderer, &mut demo, &options);
     let stats = renderer.stats();
     report::print_run(&demo, stats, &run);
     let frames::FrameRun {

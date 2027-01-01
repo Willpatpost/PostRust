@@ -324,7 +324,7 @@ pub fn run_hub() -> Result<(), String> {
         demo_scene: DemoScenePreference::Omitted,
         ..Default::default()
     };
-    let mut presentation = crate::presentation::Presentation::open(
+    let mut presentation = crate::presentation::Presentation::open_with_diagnostic(
         shell,
         render,
         |_| Ok(()),

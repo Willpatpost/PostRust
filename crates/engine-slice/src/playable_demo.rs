@@ -47,14 +47,14 @@ use engine_core::{
 #[cfg(feature = "presentation")]
 use engine_renderer::scene::SceneVertex;
 #[cfg(feature = "presentation")]
-use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig};
 // E10: the option fields carry the always-compiled preference
 // mirror (the fields themselves are presentation-gated with the
 // interactive half).
 #[cfg(feature = "presentation")]
 use crate::presentation_options::{PresentModePreference, ValidationPreference};
 #[cfg(feature = "presentation")]
-use engine_shell::{DriverPreference, InputSnapshot, Keycode, ShellApp, ShellConfig};
+use engine_shell::{DriverPreference, InputSnapshot, Keycode, ShellConfig};
 
 #[cfg(feature = "presentation")]
 use crate::frame_timing::FrameTiming;
@@ -1177,9 +1177,6 @@ pub fn run_playable_demo(options: PlayableOptions) -> Result<(), String> {
         target_fps: 60,
         driver: DriverPreference::Real,
     };
-    let mut app = ShellApp::new(shell_config)?;
-    let controls = PlayerControls::load()?;
-    app.set_relative_mouse(true);
 
     // The P3 omission, stated explicitly: the playable world renders
     // the gatehouse and its courtyard floor — its OWN geometry — and
@@ -1196,8 +1193,12 @@ pub fn run_playable_demo(options: PlayableOptions) -> Result<(), String> {
         // populations never approach the caps).
         ..Default::default()
     };
-    let mut renderer =
-        Renderer::new(app.window(), render_config).map_err(|error| error.to_string())?;
+    let mut presentation = crate::presentation::Presentation::open(
+        shell_config,
+        render_config,
+        PlayerControls::load_and_capture,
+    )?;
+    let (app, renderer, controls) = presentation.parts();
     renderer.set_overlay_enabled(options.overlay);
 
     let mut demo = PlayableDemo::new();
