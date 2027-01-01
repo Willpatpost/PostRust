@@ -650,8 +650,8 @@ fn check_validation(renderer: &Renderer) {
 /// coverage proof; the moved cast's depths are carried where the
 /// comparison exists). Every texel whose CPU expectation differs
 /// between the rest and pushed occluders is compared at BOTH poses
-/// against the GPU map within the populated tolerance, and the GPU
-/// maps themselves must differ (the shadow moves with the pose).
+/// against the GPU map within the Pusher tolerance. The CPU and GPU
+/// must agree on exactly which texels moved.
 #[cfg_attr(test, test)]
 #[cfg_attr(test, ignore = "requires a Vulkan drawable and validation layers")]
 pub fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
@@ -765,10 +765,10 @@ pub fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
     let pushed_map = renderer.take_shadow_map_capture().unwrap().unwrap();
     assert_eq!(pushed_map.extent, shadows::SHADOW_MAP_EXTENT);
 
-    // THE DIFFERENTIAL: every texel whose CPU expectation moves
-    // between the poses is compared at BOTH poses; the GPU maps
-    // differ on at least the moved cast.
     let extent = rest_map.extent;
+    let area = (extent as usize).pow(2);
+    assert_eq!(rest_map.depths.len(), area);
+    assert_eq!(pushed_map.depths.len(), area);
     // Opt-in audit trail. Preserve the exact compared f32 values so a
     // reviewer can recompute every error without reading rounded floats.
     let trace = std::env::var_os("POSTRUST_SHADOW_TEXELS").is_some();
@@ -784,9 +784,19 @@ pub fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
                 map_texel_depth_populated(&cascade, boxes, &rest_occluders, &[], x, y, extent);
             let pushed =
                 map_texel_depth_populated(&cascade, boxes, &pushed_occluders, &[], x, y, extent);
-            let cpu_moves = at_rest.depth != pushed.depth;
+            // Validate both complete maps before filtering to the moved cast.
             let index = (y * extent + x) as usize;
-            let gpu_moves = rest_map.depths[index] != pushed_map.depths[index];
+            let gpu_rest = rest_map.depths[index];
+            let gpu_push = pushed_map.depths[index];
+            for depth in [at_rest.depth, pushed.depth, gpu_rest, gpu_push] {
+                assert!(
+                    (0.0..=1.0).contains(&depth),
+                    "invalid depth {depth} at ({x},{y})"
+                );
+            }
+            let cpu_moves = at_rest.depth != pushed.depth;
+            let gpu_moves = gpu_rest != gpu_push;
+            assert_eq!(gpu_moves, cpu_moves, "movement mismatch at ({x},{y})");
             if gpu_moves {
                 gpu_differing += 1;
             }
@@ -794,12 +804,9 @@ pub fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
                 continue;
             }
             cpu_differing += 1;
-            // The moved cast's depths are correct at BOTH poses
-            // (the find-14 discipline: reject nonfinite or
-            // out-of-range GPU depth first).
             for (pose, gpu, expected) in [
-                ("rest", rest_map.depths[index], at_rest.depth),
-                ("push", pushed_map.depths[index], pushed.depth),
+                ("rest", gpu_rest, at_rest.depth),
+                ("push", gpu_push, pushed.depth),
             ] {
                 if trace {
                     println!(
@@ -808,12 +815,7 @@ pub fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
                         gpu.to_bits()
                     );
                 }
-                assert!(
-                    gpu.is_finite() && (0.0..=1.0 + 1e-6).contains(&gpu),
-                    "texel ({x},{y}): the GPU depth {gpu} is out of range"
-                );
                 let error = (gpu - expected).abs();
-                assert!(expected.is_finite());
                 if error > max_error {
                     max_error = error;
                     worst = Some((x, y, gpu, expected));
@@ -834,14 +836,8 @@ pub fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
         mismatches, 0,
         "depth errors above {POPULATED_MAP_TOLERANCE}, worst (x,y,GPU,CPU) {worst:?}"
     );
-    assert!(
-        cpu_differing > 0,
-        "the push pose moves the CPU-expected cast (the fixture's AABBs differ)"
-    );
-    assert!(
-        gpu_differing > 0,
-        "the push pose moves the GPU shadow map (the shadow follows the admitted asset's pose)"
-    );
+    // Keep the measured fixture coverage in sync with check-pusher-graphics.py.
+    assert_eq!((cpu_differing, gpu_differing, compared), (76, 76, 152));
 }
 
 /// The ground-patch orthographic camera (the render_shadows gate's

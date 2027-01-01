@@ -886,7 +886,7 @@ coordinates, both poses and the original 3 × 10⁻⁷ threshold.
 ```bash
 export POSTRUST_SHADOW_TEXELS=1
 pusher_run "$d/pusher_device" shadow >"$d/shadow.log" 2>&1
-python3 scripts/check-pusher-graphics.py --depth "$d/shadow.log"
+python3 scripts/check-pusher-graphics.py --depth "$d/shadow.log" --csv "$d/depths.csv"
 pusher_run cargo build --locked -p engine-slice --features test-support --example night_market
 cp "$CARGO_TARGET_DIR/debug/examples/night_market" "$d/"
 pusher_run "$d/night_market" --new-marquee "$d/project"
@@ -907,6 +907,33 @@ Then run each cross-mode comparison separately, retaining failures.
 14 complete 1280 × 720 PPMs and compares every RGB byte. The first reported
 coordinate is zero-based from the top left. All three comparisons must
 match for equivalence. They isolate indexing from visibility planning.
+
+### M1 Linux graphics evidence
+
+The Linux workflow runs `bash scripts/ci-pusher-graphics.sh` with software
+Vulkan. Each device invocation starts a separate process. The shadow check
+validates every rest and push depth in both maps and requires the same 76
+moving coordinates on CPU and GPU. The original 152 comparisons and
+3 × 10⁻⁷ absolute limit still apply. The separate verifier checks the
+coordinate and pose digest, validation counts and rounded maximum against
+the raw samples. Give `--csv` a fresh destination for each run.
+
+Download **pusher-graphics-lavapipe** even when the step fails. From the
+unpacked directory run `sha256sum -c SHA256SUMS`. Check the source SHA
+and the actual checkout commit and tree in `manifest.txt` before attributing
+a result to a revision. A PR checkout can be a synthetic merge. Require
+zero exits for color, shadow and verification separately. Inspect the raw
+logs and `depths.csv` for both bit patterns, decoded values and absolute
+error at each pose. An incomplete run may have only partial logs. A CSV
+alone cannot establish a pass.
+
+The street step compares the 14 named views in order from embedded flat
+to saved flat, saved indexed and saved culled. It also retains the direct
+directory comparison between embedded flat and saved culled. A mismatch
+reports the view and first differing RGB pixel. Software Vulkan cannot
+clear the physical Apple M1 depth or merge holds.
+
+### Local graphics observations
 
 On the M0 binaries (tree `502c0375c90ac05fe2cce2f815ea93e9e48c61ca`),
 Apple M1, 8 GiB, macOS 27.3.1, debug with validation, MoltenVK

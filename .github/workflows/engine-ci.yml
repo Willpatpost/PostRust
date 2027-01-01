@@ -895,6 +895,20 @@ jobs:
           # (g01, 2026-12-19) The mip fixture's two device tests on
           # the CI lavapipe legs (the render_corner shape).
           SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_mip_levels -- --ignored --nocapture
+      - name: Pusher skin color and shadow readbacks (lavapipe)
+        id: pusher_graphics
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash scripts/ci-pusher-graphics.sh
+      - name: Preserve Pusher device logs and depth pairs
+        if: always() && runner.os == 'Linux' && (steps.pusher_graphics.outcome == 'success' || steps.pusher_graphics.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: pusher-graphics-lavapipe
+          path: ${{ runner.temp }}/pusher-graphics
+          if-no-files-found: error
       - name: Parse the GPU street and product reports (lavapipe)
         if: runner.os == 'Linux'
         shell: bash
@@ -912,12 +926,23 @@ jobs:
                   assert row["sign_oracles"] == row["far_envelopes"] == row["lots"] == 5, row
           PY
           SDL_VIDEODRIVER=offscreen cargo run --locked -p engine-slice --example night_market -- --check "$STREET_EVIDENCE_DIR/night"
-          # Compare the same driver and camera set. The second leg resolves
-          # project art and uses both camera and mirror culling plans.
+          # Compare embedded and saved art, then isolate indexing and
+          # camera/mirror culling on one saved project and camera set.
           market=(cargo run --locked -p engine-slice --example night_market --)
           SDL_VIDEODRIVER=offscreen "${market[@]}" --new-marquee "$RUNNER_TEMP/marquee-project"
           SDL_VIDEODRIVER=offscreen "${market[@]}" --marquee --compact-road --smooth --check-rain "$RUNNER_TEMP/marquee-flat"
-          SDL_VIDEODRIVER=offscreen "${market[@]}" --marquee --compact-road --smooth --cull --capture-rain "$RUNNER_TEMP/marquee-project" "$RUNNER_TEMP/marquee-culled"
+          for mode in project-flat indexed culled; do
+            opts=(--marquee --compact-road --smooth)
+            case "$mode" in
+              indexed) opts+=(--indexed) ;;
+              culled) opts+=(--cull) ;;
+            esac
+            SDL_VIDEODRIVER=offscreen "${market[@]}" "${opts[@]}" --capture-rain "$RUNNER_TEMP/marquee-project" "$RUNNER_TEMP/marquee-$mode"
+          done
+          views=(python3 scripts/check-pusher-graphics.py --views)
+          "${views[@]}" "$RUNNER_TEMP/marquee-flat" "$RUNNER_TEMP/marquee-project-flat"
+          "${views[@]}" "$RUNNER_TEMP/marquee-project-flat" "$RUNNER_TEMP/marquee-indexed"
+          "${views[@]}" "$RUNNER_TEMP/marquee-indexed" "$RUNNER_TEMP/marquee-culled"
           diff -qr "$RUNNER_TEMP/marquee-flat" "$RUNNER_TEMP/marquee-culled"
           for quality in full mid; do
             base="$RUNNER_TEMP/orbit-$quality"
