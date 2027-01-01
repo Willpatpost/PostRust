@@ -535,12 +535,22 @@ impl PlayRoom {
     }
 }
 
+/// Validated identities and world positions for drawing the playing
+/// room. The moving body's position always comes from dynamics.
+#[cfg(all(feature = "sqlite", feature = "presentation"))]
+pub(super) struct PlayProxies {
+    pub(super) moving: u64,
+    pub(super) boxes: Vec<(u64, [f32; 3])>,
+}
+
 /// The runtime instance: the player driver over the DERIVED room
 /// world, the DYNAMIC crate's dynamics world, the play phase and the
 /// pending step request. Created by [`PlaySession::start`]; dropped
 /// to stop (the authored room returns with its original state — the
 /// isolation is structural, see the module docs).
 pub struct PlaySession {
+    #[cfg(all(feature = "sqlite", feature = "presentation"))]
+    pub(super) proxies: Option<PlayProxies>,
     #[cfg(feature = "sqlite")]
     pub(super) pusher: Option<Box<super::pusher::Pusher>>,
     driver: PlayerDriver,
@@ -607,6 +617,8 @@ impl PlaySession {
         PlaySession {
             #[cfg(feature = "sqlite")]
             pusher: None,
+            #[cfg(all(feature = "sqlite", feature = "presentation"))]
+            proxies: None,
             driver,
             static_room,
             dynamics,
@@ -1082,6 +1094,8 @@ impl PlaySession {
         Ok(PlaySession {
             #[cfg(feature = "sqlite")]
             pusher: None,
+            #[cfg(all(feature = "sqlite", feature = "presentation"))]
+            proxies: None,
             driver,
             static_room,
             dynamics,

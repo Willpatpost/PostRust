@@ -274,85 +274,51 @@ impl ProjectScreen {
     }
 }
 
-/// A playing frame's world-layer crate — the run loop's own
-/// composition, factored for the headless battery. P0-EDITOR-2
-/// (the owner's finding 5 — the invisible dynamic body): the
-/// fallback box's condition is the SESSION BODY's own placement —
-/// the per-object mesh-replacement law on the object the session
-/// derives from (the held id, frozen for the session's life),
-/// never the first object's (a meshed FIRST object suppressed the
-/// body's box at the base tree, so an unmeshed second object
-/// playing beside a meshed first rendered nothing at all). The box
-/// renders at the BODY's read — the solver's current translation:
-/// a body whose placement holds AT ITS CURRENT POSE is represented
-/// by the placed mesh alone (the no-double-draw law); one that
-/// moved past its placement (or never had one) renders its box —
-/// exactly the box the player's mirror collides. The retained
-/// buffer's own warm-rebuild form (the editing frame's
-/// [`viewport::rebuild_crate_world_vertices`] emitter, cleared when
-/// the gizmo hides); the caller appends the player proxy after —
-/// one warm-capacity world layer per frame.
+/// Draw the moving body first, then static proxies in document order.
+/// An attached mesh suppresses a box only while its exact pose holds.
+/// The caller appends the player to the same retained buffer.
 pub(super) fn push_play_crate(
     world: &mut Vec<SceneVertex>,
     state: &ProjectScreen,
     play: &PlaySession,
 ) {
     world.clear();
-    // The dynamic body (the session's derived crate — the held
-    // object's visible pose at the session start): the fallback box
-    // reads the same seam the player's mirror does, so the rendered
-    // crate is exactly the crate the solver and the player collide.
-    let body = state.edit.held();
-    let body_role = state
-        .service
-        .object_with(body)
-        .and_then(|object| play_collision_role(state.service.document(), object, body).ok());
-    // CA-003: classification errors take the legacy fallback rather than
-    // suppressing it. Checked start_play refuses those roles before a session
-    // exists; legacy direct sessions retain their original emission.
-    let render_body = !matches!(
-        body_role,
-        Some(PlayCollisionRole::StaticBox | PlayCollisionRole::VisualOnly)
-    );
-    if render_body && !state.placement_holds(body, play.crate_translation()) {
+    let body = play
+        .proxies
+        .as_ref()
+        .map_or_else(|| state.edit.held(), |room| room.moving);
+    if !state.placement_holds(body, play.crate_translation()) {
         viewport::rebuild_crate_world_vertices(world, play.crate_translation());
     }
-    // Phase 1 (f): every OTHER authored object renders according to
-    // the same derived role the checked session uses. Static boxes
-    // render at their composed world pose; visual-only artwork never
-    // gains a fallback blocker when its placement is absent or stale.
-    // Role errors take the legacy fallback (CA-003); checked start_play
-    // refuses those roles before a checked session exists.
-    let held = state.edit.held();
-    let objects = state.service.objects();
-    for object in objects {
-        if object.id == held {
+    let mut draw = |id, pose| {
+        if !state.placement_holds(id, pose) {
+            engine_renderer::scene::push_box(
+                world,
+                pose,
+                viewport::CRATE_FOOTPRINT,
+                viewport::CRATE_HEIGHT,
+                viewport::CRATE_COLOR,
+            );
+        }
+    };
+    if let Some(room) = &play.proxies {
+        for &(id, pose) in &room.boxes {
+            draw(id, pose);
+        }
+        return;
+    }
+    // Legacy direct sessions have no checked snapshot. Keep CA-003's
+    // box fallback for unsupported roles, including on the moving body.
+    for object in state.service.objects() {
+        if object.id == body {
             continue;
         }
-        let role = play_collision_role(state.service.document(), object, held).ok();
-        if matches!(
-            role,
-            Some(
-                PlayCollisionRole::DynamicBox
-                    | PlayCollisionRole::VisualOnly
-                    | PlayCollisionRole::Player
-            )
-        ) {
-            continue;
+        let role = play_collision_role(state.service.document(), object, body);
+        if matches!(role, Ok(PlayCollisionRole::StaticBox) | Err(_))
+            && let Some(pose) = state.current_translation(object.id)
+        {
+            draw(object.id, pose);
         }
-        let Some(pose) = state.current_translation(object.id) else {
-            continue;
-        };
-        if state.placement_holds(object.id, pose) {
-            continue;
-        }
-        engine_renderer::scene::push_box(
-            world,
-            pose,
-            viewport::CRATE_FOOTPRINT,
-            viewport::CRATE_HEIGHT,
-            viewport::CRATE_COLOR,
-        );
     }
 }
 
@@ -525,7 +491,7 @@ mod hub_m1_tests {
             .unwrap()
             .reference;
         project.attach_asset(mesh, reference).unwrap();
-        let screen = preview_screen(project);
+        let mut screen = preview_screen(project);
         let play = screen
             .service
             .derive_play_instance_checked([0.0; 3])
@@ -541,6 +507,21 @@ mod hub_m1_tests {
         let mut world = Vec::new();
         super::push_play_crate(&mut world, &screen, &play);
         assert_eq!(world.len(), 36, "only the held dynamic body's box renders");
+
+        // A later edit belongs only to the next Play. Compare against a
+        // freshly checked room to prove the new box is actually visible.
+        screen
+            .service
+            .create_object("Later".into(), [2.0, 0.0, 1.0])
+            .unwrap();
+        super::push_play_crate(&mut world, &screen, &play);
+        assert_eq!(world.len(), 36);
+        let next = screen
+            .service
+            .derive_play_instance_checked([0.0; 3])
+            .unwrap();
+        super::push_play_crate(&mut world, &screen, &next);
+        assert_eq!(world.len(), 72);
 
         drop(play);
         close_and_remove(screen.service, &root);

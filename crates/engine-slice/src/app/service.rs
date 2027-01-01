@@ -926,6 +926,13 @@ impl ProjectService {
             actor.is_some(),
         )?;
         let mut session = PlaySession::from_room(room, spawn);
+        #[cfg(feature = "presentation")]
+        {
+            session.proxies = Some(super::play::PlayProxies {
+                moving: held,
+                boxes: static_poses,
+            });
+        }
         session.pusher = actor;
         if session.pusher.is_some() {
             session.toggle_camera();

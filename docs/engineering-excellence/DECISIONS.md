@@ -12691,3 +12691,14 @@ world after validation could let admission and simulation disagree.
 Unchecked public derivations retain their existing behavior. The invalid
 pose battery also targets a missing selection, an out-of-bounds moving
 box and a selected child whose composed position overflows.
+
+Presentation builds retain the vector of static object IDs and composed
+positions already used for admission, plus the selected ID. It lives
+until the checked session drops. This trades residency proportional to
+the static proxies for a viewport that draws the admitted room even if
+the editor later changes. Dynamics supplies the current moving pose.
+Headless builds drop the vector after validation. Legacy sessions and
+checkpoint restores lack authored IDs and keep their fallback behavior.
+The visual mesh case now distinguishes a frozen session from a fresh
+start after an edit. The existing warmed viewport battery compares
+vertices and counts allocations.
