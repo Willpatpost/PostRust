@@ -1032,7 +1032,15 @@ arm a child against a real project.
 | Immediately before asset rename | No file at the skin identity. Previous document and head. |
 | After rename or before scene append | Complete skin file. Previous document and head. |
 | After accepted append, before or after the caller sees success | Complete skin and new head. Repeating the import preserves that head. |
-| Either side of manifest publication, first restore asset rename and final restore directory sync | Preserve the original backup checks. Never overwrite partial destinations. Retry into an empty logical root. |
+| Either side of manifest publication | Refuse a set without its manifest. Verify the complete set after removing the original project. |
+| Before or after the first restore asset rename | Both pair files are empty claims. Only the first staged or published asset has bytes. |
+| Before or after copying the database | All three assets have their exact original bytes. Only the second case has the captured database. The journal claim is empty. |
+| Before or after final restore directory sync | The database and journal match the capture. The post-sync case must reopen and reproduce the replay. |
+
+The parent checks every claim before and after a refused retry at each
+restore interruption. It moves each interrupted project aside and retries
+at the same logical root. The final uninterrupted child also checks undo,
+redo and a new save. Use an offline disposable destination for all cases.
 
 The removal of the only object using the static art now precedes 127
 player moves. The restored project must undo all 128 edits, verify the

@@ -2,7 +2,9 @@
 //! deleted art. Run every interruption in a child so destructors cannot
 //! turn a partial publication into a clean rollback.
 use engine_slice::app::{AssetKind, ProjectService, referenced_assets_root};
-use engine_slice::backup::{backup_campaign, restore_backup, verify_backup};
+use engine_slice::backup::{
+    BackupError, backup_campaign, read_asset_inventory, restore_backup, verify_backup,
+};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -208,17 +210,63 @@ pub(super) fn exercise() {
     run(&root, "after-manifest", 86);
     fs::remove_dir_all(&project).unwrap();
     verify_backup(&backup).unwrap();
-    for phase in ["before-asset", "after-asset", "before-sync", "after-sync"] {
+    let assets = read_asset_inventory(&backup).unwrap().unwrap().references;
+    assert_eq!(assets.len(), inventory.references.len());
+    let db = project.join("store.db");
+    let journal = project.join("journal.t1");
+    let captured_db = fs::read(backup.join("store.db")).unwrap();
+    let captured_journal = fs::read(backup.join("journal.t1")).unwrap();
+    assert!(!captured_db.is_empty() && !captured_journal.is_empty());
+    for (phase, published, copied_db, copied_journal) in [
+        ("before-asset", 0, false, false),
+        ("after-asset", 1, false, false),
+        ("before-database", 3, false, false),
+        ("after-database", 3, true, false),
+        ("before-sync", 3, true, true),
+        ("after-sync", 3, true, true),
+    ] {
         run(&root, phase, 86);
-        // A retry cannot overwrite a previous process's claims.
-        assert!(
-            restore_backup(
-                &backup,
-                &project.join("store.db"),
-                &project.join("journal.t1")
-            )
-            .is_err()
-        );
+        // An exclusive claim is empty until its own publication. Check
+        // the content at the interruption and again after a refused retry.
+        let check_claims = || {
+            let check = |path: &Path, expected: &[u8]| {
+                let bytes = fs::read(path).unwrap();
+                assert!(bytes == expected, "{phase}: unexpected bytes at {path:?}");
+            };
+            check(&db, if copied_db { &captured_db } else { &[] });
+            check(
+                &journal,
+                if copied_journal {
+                    &captured_journal
+                } else {
+                    &[]
+                },
+            );
+            let dir = project.join("assets");
+            let staged = phase == "before-asset";
+            assert_eq!(
+                fs::read_dir(&dir).unwrap().count(),
+                assets.len() + usize::from(staged),
+                "{phase}"
+            );
+            for (index, (identity, _)) in assets.iter().enumerate() {
+                let name = identity.hex();
+                let bytes = fs::read(root.join(&name)).unwrap();
+                check(
+                    &dir.join(&name),
+                    if index < published { &bytes } else { &[] },
+                );
+                if staged && index == 0 {
+                    check(&dir.join(format!("{name}.staged")), &bytes);
+                }
+            }
+        };
+        check_claims();
+        assert!(matches!(
+            restore_backup(&backup, &db, &journal),
+            Err(BackupError::Layout { .. })
+        ));
+        check_claims();
         if phase == "after-sync" {
             let mut service = ProjectService::open(&project).unwrap();
             assert_eq!(

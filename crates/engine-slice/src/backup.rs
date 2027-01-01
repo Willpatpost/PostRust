@@ -2493,9 +2493,13 @@ pub fn restore_backup(
             #[cfg(feature = "crash-test-seams")]
             crate::interrupt_publication("after-asset");
         }
+        #[cfg(feature = "crash-test-seams")]
+        crate::interrupt_publication("before-database");
         copy_into_synced(&backup_dir.join(BACKUP_DB), &mut database).map_err(|e| {
             classify_durability_failure("restore database copy flush", db_destination, e)
         })?;
+        #[cfg(feature = "crash-test-seams")]
+        crate::interrupt_publication("after-database");
         copy_into_synced(&backup_dir.join(BACKUP_JOURNAL), &mut journal).map_err(|e| {
             classify_durability_failure("restore journal copy flush", journal_destination, e)
         })
