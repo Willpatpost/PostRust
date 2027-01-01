@@ -13,13 +13,13 @@
 
 ## Entry-document inventory
 
-The nineteen live entry documents below are the complete maintained set:
+The twenty-one live entry documents below are the complete maintained set:
 the ten guides produced by the post-#252 consolidation, the restored
 [development plan](engineering-excellence/DEVELOPMENT-PLAN.md), the root
 [contributor map](../README.md), the owner-ratified
-[engineering law](../AGENTS.md), and six later watched records covering
+[engineering law](../AGENTS.md), and eight later watched records covering
 register drift, the cook boundary, street planning, the E-6 brief,
-evidence retention/retrieval, and the pusher-integration/M1 baseline plan.
+evidence retention, the Pusher baseline, engine readiness and the architecture plan.
 `scripts/ci-docs-gate.sh` checks their
 local links, enforces that the workflow's `pull_request` doc paths match
 this table's set exactly, and requires every other trigger to be a
@@ -46,6 +46,8 @@ required checks; no other docs path should trigger them.
 | [docs/engineering-excellence/STREET-PLANNING.md](engineering-excellence/STREET-PLANNING.md) | Yes | Yes | Yes | 40 m street calibration, hypotheses, and measurement gates |
 | [docs/depelim-e6-brief.md](depelim-e6-brief.md) | Yes | Yes | Yes | E-6 corpus map and implementation brief; completion is recorded separately |
 | [docs/engineering-excellence/EVIDENCE-RETENTION.md](engineering-excellence/EVIDENCE-RETENTION.md) | Yes | Yes | Yes | D2-S-07 evidence manifest, custody, retention, and fresh-reviewer retrieval |
+| [docs/PostRust-architecture-and-product-plan.md](PostRust-architecture-and-product-plan.md) | Yes | Yes | Yes | Approved milestone plan, architecture and acceptance criteria |
+| [docs/engineering-excellence/ENGINE-READINESS.md](engineering-excellence/ENGINE-READINESS.md) | Yes | Yes | Yes | Product scope and measured limitations |
 | [docs/MVP-PUSHER-INTEGRATION.md](MVP-PUSHER-INTEGRATION.md) | Yes | Yes | Yes | Active pusher MVP sequence, orchestrator handoff, and M1 baseline runbook |
 
 At base `45d01f24` the docs-gate list contained the twelve guide/map

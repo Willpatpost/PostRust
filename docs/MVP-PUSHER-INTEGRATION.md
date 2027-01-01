@@ -1,5 +1,7 @@
 # MVP pusher integration and M1 baseline
 
+> [Current product status](engineering-excellence/PROGRAM-REGISTER.md#product-status) · [Approved development plan](PostRust-architecture-and-product-plan.md)
+
 > **The first playable Pusher room is on the MVP branch.** See
 > [section 9](#9-play-the-pusher-room) for controls, replay, M1 measurements
 > and the [local review candidate](#local-review-candidate). The physical

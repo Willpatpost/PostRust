@@ -1,5 +1,7 @@
 # Engine readiness across the workspace
 
+> [Current product status](PROGRAM-REGISTER.md#product-status) · [Approved development plan](../PostRust-architecture-and-product-plan.md)
+
 PR #357 merged at `d586dc7c4b542cb24aa002d30074633c5217de64` on 2026-12-24T05:47:41Z; this record describes candidate tree `12901ba2f2decc6875d8bee124080971d11d0f0a`, which the merge preserved, and the continuing Foundations baseline. This is a source and test audit of the eight workspace
 crates, plus focused runs below. A subsystem can have good unit coverage
 and still be missing from an authored game. No claim of release readiness,
@@ -11,11 +13,18 @@ open-world scale, frame rate on a hardware tier, or complete human QA.
 the renderer and in After Rain. The device comparison covers aligned and
 odd-sized HDR targets on one M1. The editor retains its existing defaults.
 
-## Current status — PR #359 (2026-12-28)
+## Historical status — PR #359 (2026-12-28)
 
 The PR **#359** baseline is merge `5e58d811dcb99f08fedda78cf0ad98317afde77c` (tree `494295b886722edbb14b32c16cde8f58e76d308d`). The scripted-editing revision `04d3ebf4`, presentation-only revision `86de0172`, PR #358 `f59c8c67`, and PR #357 `d586dc7c` are all confirmed ancestors of this HEAD. The sections below retain their original measurement baselines; they are not a claim that every historical test count or timing was re-run at #359.
 
 ## Checked Play and routing
+
+On the MVP branch the [Pusher workflow](../MVP-PUSHER-INTEGRATION.md#9-play-the-pusher-room)
+adds one bounded skinned player with a directly assigned collider. Select the
+movable box for Play or routing. The restrictions below describe the earlier
+mainline baseline.
+
+### Mainline behavior at #358
 
 [PR #358](https://github.com/Willpatpost/PostRust/pull/358) merged at
 `f59c8c67d077d8d412c03a282ed284409e2757c8` (tree

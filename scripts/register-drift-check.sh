@@ -113,6 +113,18 @@ abort() { printf 'register-drift-check: %s\n' "$1"; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"; rm -f "$report"' EXIT
 
+# Rolling branch tips belong in Git. Entry documents share one live status
+# link so an old measured baseline cannot silently replace that pointer.
+for doc in README.md docs/EDITOR-ROADMAP.md docs/MVP-PUSHER-INTEGRATION.md \
+    docs/engineering-excellence/README.md docs/engineering-excellence/ENGINE-READINESS.md; do
+    if [ "$(head -n 5 "$doc" | grep -Fc 'PROGRAM-REGISTER.md#product-status)')" != 1 ]; then
+        drift "$doc: expected one product status link in the opening five lines"
+    fi
+done
+if [ "$(grep -Fxc '## Product status' docs/engineering-excellence/PROGRAM-REGISTER.md)" != 1 ]; then
+    drift "expected one Product status heading in the register"
+fi
+
 # The marked documents (the enumeration's scope — extend by
 # reviewed edit, never silently).
 MARKED_DOCS="README.md

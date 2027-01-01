@@ -26,9 +26,60 @@ folded before every landing; the `engine-ci.yml` pen order for pin
 companions stands; rulings arrive as commits on main — pull before acting on
 a gated item.
 
-## Marquee street candidate
+## Product status
 
-Based on #361 (`7845514a`). [Marquee street](DECISIONS.md#marquee-street)
+The owner approved the [full architecture and product plan](../PostRust-architecture-and-product-plan.md)
+and milestone pushes on `mvp/pusher-integration`. Follow [PR #363](https://github.com/Willpatpost/PostRust/pull/363)
+for the rolling head. Older entries below retain their original scope.
+The reference to “current main” in owner-maintained AGENTS.md dates to #359.
+
+### M0 baseline
+
+On 2026-12-31, `git rev-parse origin/main origin/main^{tree} HEAD HEAD^{tree}`
+identified main #362 `0c7e6c72` (tree `3f6eca58553ce08f0dcc525ecb95a1d8c948b797`)
+and MVP `f8212515` (tree `43f89745cf726b8b050656543c82a39e4cc584fd`).
+`git merge-base --is-ancestor origin/main HEAD` exited 0.
+[Hosted run 53018902185](https://github.com/Willpatpost/PostRust/actions/runs/53018902185)
+passed 28/28 on that MVP commit. GitHub's [main branch summary](https://api.github.com/repos/Willpatpost/PostRust/branches/main)
+listed 25 required contexts (three platform jobs, nine tests shards, nine heavy shards,
+four configuration jobs). The full protection endpoint returned 403. No settings changed.
+
+| Surface | Current owner and scope |
+| --- | --- |
+| Product | `engine-slice/src/app/hub/run.rs` owns the desktop shell and renderer. The hub uses working transforms. `project_cli.rs` and `app/pusher_replay.rs` use saved inputs. Both reach checked `ProjectService` derivation. |
+| Movement | `app/play.rs` owns paired movement and dynamics. `player_demo` still supplies defaults and input mapping. Preview uses `corner_demo` shadow bias. M2 owns extraction. |
+| Campaign | `sim.rs` schedules elapsed work. `orchestration.rs` gates durable progress. Preserve these distinct clocks. |
+| Other assemblies | Render, corner, garage, encounter, combat, playable, player and persistence demos construct presentation locally. Window demo uses shell only. Census, encounter benchmark and Pusher device probes have their own measurement boundaries. Inventory with `git grep -nE 'ShellApp::new|Renderer::new' -- crates/engine-slice/src` (exit 0 at the MVP baseline). |
+
+### Reproduction and holds
+
+Use the [monitored setup](../MVP-PUSHER-INTEGRATION.md#resource-limits). Save each
+binary before rebuilding at the same path. On macOS the following commands
+exited 0 with the M0 probe against the baseline binaries. CI repeats the
+comparison on Linux and Windows. This exercises CLI processes only.
+
+```bash
+pusher_run cargo build --locked -p engine-slice
+cp "$CARGO_TARGET_DIR/debug/engine-slice" "$d/base-default"
+pusher_run cargo build --locked -p engine-slice --no-default-features --features sqlite
+cp "$CARGO_TARGET_DIR/debug/engine-slice" "$d/base-sqlite"
+pusher_run python3 -X utf8 scripts/verify-pusher.py "$d/base-default" "$d/base-sqlite"
+```
+
+| Evidence | Disposition |
+| --- | --- |
+| Plain room and selection | `python3 -X utf8 scripts/verify-foundations.py` on each binary, exit 0 and identical stdout (`cmp`, exit 0). |
+| Pusher | `verify-pusher.py` pins the 150-tick bytes and challenges selection, missing collider, edited spawn, a changed impact and corrupt skin and collider files. |
+| Broader corpus | Existing hub tests cover empty scenes, reparenting, blocked spawn and failed import. `pp_b1_backup` and `cli_corpus` cover asset recovery. Extend these in M1 before changing application structure. |
+| Independent source review | Pending for the milestone changes. Collect exact diff, base, candidate and reviewer verdict. |
+| Physical graphics | **HOLD** for independent Pusher depth at 3 × 10⁻⁷. The 2.38 × 10⁻⁷ figure is owner-reported. Marquee flat versus culled remains a separate investigation. |
+| Listening and sustained hardware | Pending listening review and controlled native-panel qualification. |
+| Valuable projects, distribution and merge | Separate owner decisions remain on hold. Use disposable projects. |
+
+
+## Marquee street merge #362
+
+Merged at `0c7e6c72` after #361 (`7845514a`). [Marquee street](DECISIONS.md#marquee-street)
 records the free look controls, fixed contact geometry, pavement lighting,
 4K evidence and the open MoltenVK comparison. The changes live in
 `crates/engine-slice/examples/night_market`.
@@ -83,12 +134,12 @@ decisions for [Pusher corrections](DECISIONS.md#pusher-review-corrections)
 and [creation-gate recovery](DECISIONS.md#persist-race-creation-gate-and-manual-recovery)
 for guard behavior and custody limitations.
 
-## Current status — 2026-12-28 (main `5e58d811`)
+## Historical status — 2026-12-28 (main `5e58d811`)
 
 - The PR **#359** baseline is merge `5e58d811dcb99f08fedda78cf0ad98317afde77c` (tree `494295b886722edbb14b32c16cde8f58e76d308d`), with parents `f59c8c67` (#358) and `d02207bc`. Git ancestry checks confirm #357, #358, `04d3ebf4`, and `86de0172` are ancestors of this HEAD.
 - E-6 is **complete**: #291 merged at `40c77918`, naga is removed, and `bash scripts/dep-census.sh` re-measured **4/4/0/12/18** at #359 on 2026-12-28. The completion record is in [DECISIONS](DECISIONS.md#e-6-completion--the-hand-rolled-wgsl-shader-compiler-naga-deleted-2026-12-18-the-arc-e60e65-merged-40c77918-the-98th-landing) and [FUTURE-SCRIPTING-AND-DEPS](FUTURE-SCRIPTING-AND-DEPS.md#the-e-6-completion-record-2026-12-18--the-arc-closed-at-40c77918).
 - Ordinary attach selects `PerMaterialSamplers` (#332); PRCOOK02 is the experimental cooked format. The accepted AliasFlood bound is 64 total loose-parsable names, and Rotate/Scale have recoverable undo ops. D2-F-24 stage 2, L5(a)/L6(a), REBOUND, the E65 PASS, and the later legacy-overlay closure are all recorded below; older contrary text is dated history.
-- The lane table below is an append-only campaign record. Dated OPEN/CANDIDATE text is historical; the latest truth-up on each row and this current-status block govern present work.
+- The lane table below is an append-only campaign record. Dated OPEN/CANDIDATE text is historical; the latest truth-up on each row and the product status above govern present work.
 
 ## Earlier landings
 

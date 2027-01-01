@@ -1,5 +1,7 @@
 # Engineering index
 
+> [Current product status](PROGRAM-REGISTER.md#product-status) · [Approved development plan](../PostRust-architecture-and-product-plan.md)
+
 [Engine readiness](ENGINE-READINESS.md) maps the workspace to product entry points, verification and gaps. Start there for cross-system work.
 
 Read [AGENTS.md](../../AGENTS.md) before changing the engine. Consult the

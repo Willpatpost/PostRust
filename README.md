@@ -1,6 +1,6 @@
 # PostRust
 
-> **Current baseline — 2026-12-28:** main is PR **#359** at `5e58d811dcb99f08fedda78cf0ad98317afde77c` (tree `494295b886722edbb14b32c16cde8f58e76d308d`). E-6 completed at #291/`40c77918`; `bash scripts/dep-census.sh` re-measured **4/4/0/12/18** at this HEAD on 2026-12-28. See [engine readiness](docs/engineering-excellence/ENGINE-READINESS.md#current-status--pr-359-2026-12-28) for the scoped verification record.
+> [Current product status](docs/engineering-excellence/PROGRAM-REGISTER.md#product-status) · [Approved development plan](docs/PostRust-architecture-and-product-plan.md)
 
 [Engine readiness and measured limits](docs/engineering-excellence/ENGINE-READINESS.md) covers project physics, F8 shadows and the headless route query.
 
@@ -65,7 +65,7 @@ Eight workspace crates:
 | `crates/engine-shell` | The SDL3 application shell (windowing, input intents, audio device) |
 | `crates/engine-slice` | The integration/demo driver and test batteries |
 | `crates/engine-wasm` | The hand-rolled WebAssembly 1.0 (MVP) interpreter — the scripting rung's ruled mechanism (safe Rust, zero dependencies; dialect contract in the crate's DIALECT.md) |
-| `crates/engine-wgslc` | The deterministic WGSL frontend (lexer, parser, type checker) for the renderer's measured shader corpus — std-only, typed IR, fail-closed refusals |
+| `crates/engine-wgslc` | The deterministic WGSL compiler (frontend, layout and SPIR-V emission) for the renderer's measured shader corpus — std-only, typed IR, fail-closed refusals |
 | `docs/` | The engineering-excellence control plane (status, the program register, rulings, decisions, designs) |
 | `scripts/` | The CI gate scripts (count-gate self-test, docs gate) |
 

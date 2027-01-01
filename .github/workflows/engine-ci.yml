@@ -66,6 +66,8 @@ on:
       - "docs/depelim-e6-brief.md"
       - "docs/engineering-excellence/EVIDENCE-RETENTION.md"
       - "docs/MVP-PUSHER-INTEGRATION.md"
+      - "docs/PostRust-architecture-and-product-plan.md"
+      - "docs/engineering-excellence/ENGINE-READINESS.md"
   workflow_dispatch:
 
 # (nov29audit DOCS-18, 2026-11-30) Least-privilege token: every job in
@@ -273,11 +275,8 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked -p engine-wasm 2>&1 | tee engine-wasm-tests.log
-      # (depelim E-6, phase E6-1) The hand-rolled WGSL frontend's own
-      # battery: the measured construct/refusal tests and the 43-file
-      # corpus acceptance (the build's @core splice reproduced). The
-      # cross-validation oracle against naga runs inside the renderer
-      # shard; this step is the frontend's standalone gate.
+      # The in-tree WGSL compiler owns parsing, layout and SPIR-V emission.
+      # This step exercises its corpus independently of renderer tests.
       # (orchestrator pin, 2026-12-16) The wgslc leg joins the count
       # census: an uncounted pass/fail leg cannot catch silent test
       # deletion. MEASURED 30/0/6 at 51e6e861 (E6-2's layout battery:
@@ -1576,9 +1575,13 @@ jobs:
             --lib --bins --test presentation_feature --test headless_surface
           a=$(cargo run -q -p engine-slice --no-default-features --features sqlite -- --fingerprint-selftest)
           exe="${CARGO_TARGET_DIR:-target}/debug/engine-slice"
+          if [ -f "$exe.exe" ]; then exe="$exe.exe"; fi
+          saved="$(dirname "$exe")/pusher-headless${exe##*engine-slice}"
+          cp "$exe" "$saved"
           headless=$(python3 -X utf8 scripts/verify-foundations.py "$exe")
           b=$(cargo run -q -p engine-slice -- --fingerprint-selftest)
           desktop=$(python3 -X utf8 scripts/verify-foundations.py "$exe")
+          python3 -X utf8 scripts/verify-pusher.py "$exe" "$saved"
           diff -u <(printf '%s\n' "$headless") <(printf '%s\n' "$desktop")
           if [ "$a" != "$b" ]; then
             echo "the headless build's fingerprint selftest diverged from the default build"
@@ -2746,8 +2749,7 @@ jobs:
           # here): the new member is STD-ONLY (no dependency-graph
           # change), sits in NO heavy/tests-shard --test group (its
           # battery runs in the Linux leg's dedicated step), and is
-          # engine-renderer's build-dependency alongside naga until
-          # the E6-5 replacement — no consumer-closure growth).
+          # engine-renderer's shader compiler. E6-5 retired naga.
           members=$(cargo metadata --no-deps --format-version 1 | grep -oE '"workspace_members":\[[^]]*\]' | grep -oE '[A-Za-z0-9_-]+#[0-9][0-9.]*' | sed 's/#.*//' | sort)
           count=$(printf '%s\n' "$members" | wc -l)
           echo "workspace members ($count): $(printf '%s\n' "$members" | tr '\n' ' ')"
