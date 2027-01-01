@@ -1425,6 +1425,15 @@ mod tests {
                 };
                 pump(&mut router, &mut input, &mut geometry, &mut hub, event);
             }
+            if expected == Released {
+                let mut pause = key_f();
+                if let Event::KeyDown { keycode, .. } = &mut pause {
+                    *keycode = Some(Keycode::P);
+                }
+                pump(&mut router, &mut input, &mut geometry, &mut hub, pause);
+                assert!(hub.play_running(), "inactive press paused Play: {events:?}");
+                assert!(!input.is_held(Keycode::P));
+            }
             assert_eq!(
                 router.update_capture(&hub, &input.poll(), false),
                 expected,

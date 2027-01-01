@@ -260,6 +260,48 @@ fn focus_regain_requires_a_fresh_press() {
 
     let snap = dispatch(&mut app, key_down(Keycode::W, false));
     assert_eq!(snap.move_forward, 1, "a fresh press works after regain");
+
+    // Keep relative mode requested to model events queued before the
+    // consumer can release capture at the end of a poll.
+    app.set_relative_mouse(true);
+    use WindowEvent::{FocusGained, FocusLost, Minimized, Restored};
+    for (loss, partial, recovery) in [
+        (FocusLost, Restored, FocusGained),
+        (Minimized, FocusGained, Restored),
+    ] {
+        for event in [
+            window_event(loss),
+            key_down(Keycode::W, false),
+            motion(1.0, 2.0, 8.0, 9.0),
+        ] {
+            app.push_event(event).unwrap();
+        }
+        let inactive = app.frame();
+        assert_eq!(inactive.move_forward, 0);
+        assert!(inactive.keys_pressed.is_empty());
+        assert_eq!(inactive.look_delta, (0.0, 0.0));
+
+        // A restore cannot grant keyboard focus or vice versa. Only
+        // events after the actual recovery in this poll reach Play.
+        for event in [
+            window_event(partial),
+            key_down(Keycode::W, false),
+            key_down(Keycode::W, true),
+            motion(3.0, 4.0, 8.0, 9.0),
+            window_event(recovery),
+            key_down(Keycode::D, false),
+            motion(5.0, 6.0, 2.0, -3.0),
+        ] {
+            app.push_event(event).unwrap();
+        }
+        let active = app.frame();
+        assert_eq!(active.keys_pressed, [Keycode::D]);
+        assert_eq!(active.key_repeats, 1);
+        assert_eq!((active.move_forward, active.move_strafe), (0, 1));
+        assert_eq!(active.look_delta, (2.0, -3.0));
+        assert!(!app.is_held(Keycode::W));
+        assert_eq!(app.frame().move_forward, 0);
+    }
 }
 
 #[test]

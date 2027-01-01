@@ -1088,3 +1088,27 @@ eight ticks, retains two through a paused single step, then drains both
 on a zero-time frame after resuming. An eleven-tick script independently
 specifies the direction changes and jump. Compare the player fingerprint,
 authoritative readout, crate state and pose bytes.
+
+### M1 focus recovery
+
+Focus and minimization are independent. The shell discards new key presses
+and relative motion while either condition blocks input, even before the
+hub releases capture. A restore alone cannot undo focus loss. A focus gain
+alone cannot undo minimization. Fresh input after both recover can enter
+the same poll. Play also checks that the shell accepted a key before
+acting on a raw shortcut.
+
+Use the [monitored setup](#resource-limits) for these synthetic regressions.
+Record the tree, separate exits and logs. Physical checks remain open.
+
+```bash
+pusher_run cargo test --locked -p engine-shell --test input_dispatch focus_regain_requires_a_fresh_press -- --exact
+pusher_run cargo test --locked -p engine-slice --lib the_authoring_state_survives_play_pause_step_and_stop
+```
+
+For the physical check, hold forward and move the mouse during Play.
+Switch away, release the key outside the window and return. Repeat with
+minimize and restore. Check for a stationary view after releasing input,
+no queued jump or pause, and responsive fresh movement. Verify that
+pausing releases the pointer and resuming captures it again. Record the
+OS, window system, input device and observed capture transitions.
