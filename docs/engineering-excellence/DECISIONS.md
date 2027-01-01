@@ -12584,3 +12584,25 @@ source patches against `8a7d5f3d` and the raw command logs.
 | --- | --- | --- |
 | `6ba8e14b9566f3f6cca94df5fcb0737663903845` | 101 | 73 differing bytes |
 | `f2cbfae91b80d4ca9a5819143e68f77b017222bf` | 0 | Exact match |
+
+## M1 restore directory ownership
+
+An existing empty assets directory belongs to the caller. Accept a real
+directory, reject a symlink or Windows reparse point at that entry, and
+record whether this attempt created the directory. Rejecting all existing
+directories would also reject an ordinary recreated project. Following
+links could publish into a different project.
+
+Reserve each final asset name by exclusive creation before copying the
+first payload. Keep the placeholder until the verified staged rename.
+Holding every descriptor open would tie admission to the process file
+limit. The restore still requires an offline destination whose paths
+remain stable throughout the operation. This check cannot protect against
+a concurrent replacement of an ancestor.
+
+A claim, copy or sync failure releases only successful claims, then
+removes the assets directory only if this attempt created it. Always sync
+the assets directory after publishing its entries, including when it
+predates the restore. Flush the database and journal parents separately.
+A cleanup failure must report the affected path alongside the original
+failure. Cleanup after a refusal has no crash durability guarantee.

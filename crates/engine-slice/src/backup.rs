@@ -2276,7 +2276,8 @@ pub fn read_asset_inventory(
 /// * The copies follow the capture's own (CA-20) discipline: each
 ///   artifact flushes through the write handle that wrote it, and
 ///   each destination directory entry is flushed after — a
-///   completed restore is power-loss-durable publication, and any
+///   completed restore records successful flushes at those boundaries.
+///   Physical power-loss behavior depends on the storage stack. Any
 ///   flush refusal is the typed [`BackupError::Durability`]
 ///   failure, never a swallowed `let _`.
 ///
@@ -2385,102 +2386,55 @@ pub fn restore_backup(
             ),
         });
     }
-    // (FA-11) THE ASSET DESTINATIONS — the project root the restored
-    // database lives in (the asset store's own layout: the service
-    // opens `<root>/store.db` and resolves `<root>/assets/<hex>`),
-    // every payload claimed exclusively beside the pair, all BEFORE
-    // the first byte is written. A pre-existing asset file under an
-    // identity is the never-quiet-overwrite rule; a pre-existing
-    // assets directory is tolerated (the per-file claims enforce
-    // exclusivity — the empty-directory shape a recreated project
-    // root presents).
-    let asset_root = db_destination
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let asset_destinations: Vec<PathBuf> = match asset_section {
-        Some(assets) => {
-            let dir = asset_root.join(ASSETS_DIR);
-            match fs::create_dir(&dir) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => {}
-                Err(e) => return Err(io_err("create the assets destination", &dir, e)),
+    // A restored project resolves assets beside the database. Never follow
+    // an existing assets link into another project. As for the pair itself,
+    // the caller must keep the destination tree quiescent during restore.
+    let assets_dir = asset_section.map(|_| containing_directory(db_destination).join(ASSETS_DIR));
+    let mut created_dir = None;
+    let mut asset_destinations = Vec::new();
+    if let (Some(assets), Some(dir)) = (asset_section, &assets_dir) {
+        match fs::create_dir(dir) {
+            Ok(()) => created_dir = Some(dir.as_path()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                require_restore_directory(dir)?;
             }
-            for reference in &assets.references {
-                let destination = dir.join(reference.identity.hex());
-                if destination.exists() {
-                    return Err(BackupError::Layout {
-                        detail: format!(
-                            "the asset destination {} already exists — refusing to \
-                             overwrite it",
-                            destination.display()
-                        ),
-                    });
-                }
-            }
+            Err(e) => return Err(io_err("create the assets destination", dir, e)),
+        }
+        asset_destinations.extend(
             assets
                 .references
                 .iter()
-                .map(|reference| dir.join(reference.identity.hex()))
-                .collect()
-        }
-        None => Vec::new(),
-    };
-    // Let the filesystem arbitrate aliases and concurrent creation.
-    // Claim both outputs before copying either payload.
-    let mut database = File::create_new(db_destination)
-        .map_err(|e| io_err("claim the database destination", db_destination, e))?;
-    let mut journal = match File::create_new(journal_destination) {
-        Ok(file) => file,
-        Err(error) => {
-            drop(database);
-            fs::remove_file(db_destination)
-                .map_err(|e| io_err("release the empty database destination", db_destination, e))?;
-            return Err(io_err(
-                "claim the journal destination",
-                journal_destination,
-                error,
-            ));
-        }
-    };
-    // (FA-11, BLOCKER 2) THE ASSET CLAIMS — every payload
-    // exclusively, after the pair's claims so a second-claim
-    // failure releases the first (the destination matrix's
-    // discipline, extended to the asset files). The refusal
-    // accounting removes ONLY the files THIS attempt successfully
-    // claimed — never the FAILED destination itself (a dangling
-    // symlink has exists() == false yet fails create_new; removing
-    // it would destroy a pre-existing object on a refusal, the
-    // never-touch law) — and every earlier successful claim is
-    // released (no leaks).
-    let mut asset_claims = Vec::with_capacity(asset_destinations.len());
-    let mut claimed_paths: Vec<&Path> = Vec::with_capacity(asset_destinations.len());
-    for destination in &asset_destinations {
-        match File::create_new(destination) {
-            Ok(file) => {
-                asset_claims.push(file);
-                claimed_paths.push(destination);
-            }
-            Err(error) => {
-                drop(database);
-                drop(journal);
-                drop(asset_claims);
-                let journal_cleanup = fs::remove_file(journal_destination);
-                let database_cleanup = fs::remove_file(db_destination);
-                journal_cleanup.map_err(|e| {
-                    io_err("release the journal destination", journal_destination, e)
-                })?;
-                database_cleanup
-                    .map_err(|e| io_err("release the database destination", db_destination, e))?;
-                for claimed in &claimed_paths {
-                    fs::remove_file(claimed)
-                        .map_err(|e| io_err("release the claimed asset", claimed, e))?;
-                }
-                return Err(io_err("claim the asset destination", destination, error));
-            }
-        }
+                .map(|reference| dir.join(reference.identity.hex())),
+        );
     }
+
+    // Record only successful exclusive claims. On any refusal drop all
+    // handles before cleanup, including on platforms that restrict unlink.
+    let mut created_files = Vec::with_capacity(2 + asset_destinations.len());
     let copied = (|| {
+        for destination in &asset_destinations {
+            if destination.exists() {
+                return Err(BackupError::Layout {
+                    detail: format!(
+                        "the asset destination {} already exists — refusing to overwrite it",
+                        destination.display()
+                    ),
+                });
+            }
+        }
+        let mut database = File::create_new(db_destination)
+            .map_err(|e| io_err("claim the database destination", db_destination, e))?;
+        created_files.push(db_destination);
+        let mut journal = File::create_new(journal_destination)
+            .map_err(|e| io_err("claim the journal destination", journal_destination, e))?;
+        created_files.push(journal_destination);
+        for destination in &asset_destinations {
+            // The exclusive placeholder reserves the name until rename.
+            // Do not retain one open descriptor per inventory entry.
+            File::create_new(destination)
+                .map_err(|e| io_err("claim the asset destination", destination, e))?;
+            created_files.push(destination.as_path());
+        }
         // Check after both claims so a destination that aliases the other
         // destination's sidecar is visible to the filesystem probe too.
         require_clear_restore_sidecars(db_destination, journal_destination)?;
@@ -2536,60 +2490,37 @@ pub fn restore_backup(
             classify_durability_failure("restore journal copy flush", journal_destination, e)
         })
     })();
-    drop((database, journal, asset_claims));
-    if let Err(error) = copied {
-        // THE ACCOUNTING: every file THIS attempt created is removed
-        // — the pair, every asset payload, and the assets directory
-        // itself when the attempt created it.
-        let journal_cleanup = fs::remove_file(journal_destination);
-        let database_cleanup = fs::remove_file(db_destination);
-        let asset_cleanups: Vec<std::io::Result<()>> =
-            asset_destinations.iter().map(fs::remove_file).collect();
-        journal_cleanup
-            .map_err(|e| io_err("remove the partial journal", journal_destination, e))?;
-        database_cleanup.map_err(|e| io_err("remove the partial database", db_destination, e))?;
-        for (destination, cleanup) in asset_destinations.iter().zip(asset_cleanups) {
-            cleanup.map_err(|e| io_err("remove the partial asset", destination, e))?;
-        }
-        if !asset_destinations.is_empty() {
-            let _ = fs::remove_dir(asset_root.join(ASSETS_DIR));
-        }
-        return Err(error);
-    }
-    // (4) The destination directory entries — flushed through the
-    // platform's real directory-sync arm, the same classified
-    // boundary the manifest rename uses — and the publication is
-    // ACCOUNTED: a sync refusal removes both files this attempt
-    // created (the all-or-nothing discipline the copy failures
-    // above already follow — a complete-but-unproven publication is
-    // never left behind for a retry to trip over), and a removal
-    // that itself fails is NAMED in the refusal, never silently
-    // swallowed (the caller learns exactly what remains on disk).
-    // (NOTE 6) The publication routes through the platform's real
-    // arm fronted by the test-only one-shot injected-failure seam —
-    // the deterministic leg that drives this accounted path through
-    // the PUBLIC restore_backup.
-    // (FA-11 + NOTE 6) An asset-bearing restore also flushes the
-    // restored assets directory's own entry (the payload renames
-    // inside it are durable only once the directory's entries are)
-    // — INSIDE the accounted publication sequence, so a refusal
-    // there is accounted exactly like a destination-parent refusal.
-    // The publication routes through the platform's real arm
-    // fronted by the test-only one-shot injected-failure seam — the
-    // deterministic leg that drives this accounted path through the
-    // PUBLIC restore_backup.
-    let assets_dir = (!asset_destinations.is_empty()).then(|| asset_root.join(ASSETS_DIR));
-    // EVERY file this attempt created, in the accounting's removal
-    // order (the journal and database first, then every asset
-    // payload) — the publication's refusal accounting removes them
-    // all.
-    let mut created_files: Vec<&Path> = vec![journal_destination, db_destination];
-    created_files.extend(asset_destinations.iter().map(|path| path.as_path()));
-    #[cfg(feature = "crash-test-seams")]
-    crate::interrupt_publication("before-sync");
-    publish_restore_destinations(&created_files, assets_dir.as_deref(), restore_sync)?;
+    publish_restore_destinations(
+        copied,
+        &created_files,
+        assets_dir.as_deref(),
+        created_dir,
+        restore_sync,
+    )?;
     #[cfg(feature = "crash-test-seams")]
     crate::interrupt_publication("after-sync");
+    Ok(())
+}
+
+fn require_restore_directory(dir: &Path) -> Result<(), BackupError> {
+    let metadata =
+        fs::symlink_metadata(dir).map_err(|e| io_err("inspect the assets destination", dir, e))?;
+    #[cfg(windows)]
+    let redirected = {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT includes directory junctions.
+        metadata.file_attributes() & 0x400 != 0
+    };
+    #[cfg(not(windows))]
+    let redirected = metadata.is_symlink();
+    if !metadata.is_dir() || redirected {
+        return Err(BackupError::Layout {
+            detail: format!(
+                "the assets destination {} must be a directory inside the project, without redirection",
+                dir.display()
+            ),
+        });
+    }
     Ok(())
 }
 
@@ -2606,62 +2537,55 @@ fn restore_sync(path: &Path) -> Result<DirectorySyncMethod, std::io::Error> {
     sync_directory(path)
 }
 
-/// (ITEM 6 — plan §2's restore staging discipline) The accounted
-/// destination-directory publication: both destination parents are
-/// flushed through the platform's real directory-sync arm, and a
-/// refusal at either boundary is accounted for — every file THIS
-/// attempt created is removed (the caller's pre-existing files were
-/// never touched: the claims were exclusive), with any removal that
-/// itself refuses folded into the typed [`BackupError::Durability`]
-/// detail so the caller knows precisely what to clean up before a
-/// retry.
-///
-/// SCOPE (the review's precision note): the cleanup removes by PATH,
-/// not identity — the destinations are this attempt's exclusively
-/// claimed paths, so a path that aliased another's file (the
-/// filesystem arbitrated the claims; the matrix battery proves the
-/// alias refuses) would remove its own claim; the `Err(other)`
-/// bypass arm is unreachable today (the seam's only failure
-/// classifies as Durability) and kept explicit rather than
-/// unwrapped; and the refusal-path cleanup does NOT directory-sync
-/// its own removals (a crash may resurrect a removed file — the
-/// refusal is the truth, the leftover is the operator's to see,
-/// never a silent success). The injected-sync integration leg
-/// drives this whole path through the PUBLIC [`restore_backup`].
+/// Sync the assets directory once, then the two destination parents. On
+/// failure remove only entries claimed here. Cleanup uses paths and is not
+/// itself crash-durable. Report every leftover alongside the primary error.
 fn publish_restore_destinations(
+    copied: Result<(), BackupError>,
     created_files: &[&Path],
     assets_dir: Option<&Path>,
+    created_dir: Option<&Path>,
     sync: impl FnMut(&Path) -> Result<DirectorySyncMethod, std::io::Error>,
 ) -> Result<(), BackupError> {
-    let (artifact, source) = match sync_restore_destinations(created_files, assets_dir, sync) {
-        Ok(()) => return Ok(()),
-        Err(BackupError::Durability { artifact, source }) => (artifact, source),
-        // Unreachable today (the seam's only failure path classifies
-        // as Durability); kept honest rather than unwrapped.
-        Err(other) => return Err(other),
+    let result = copied.and_then(|()| {
+        #[cfg(feature = "crash-test-seams")]
+        crate::interrupt_publication("before-sync");
+        // Successful copy implies both exclusive claims, in DB/journal order.
+        sync_restore_destinations(&created_files[..2], assets_dir, sync)
+    });
+    let Err(mut error) = result else {
+        return Ok(());
     };
-    let mut detail = source.to_string();
-    for created in created_files {
-        match fs::remove_file(created) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => detail.push_str(&format!(
-                "; the attempt's created file {} could not be removed ({e}) — the \
-                 caller must remove it before any retry",
-                created.display()
-            )),
+    let mut leftovers = String::new();
+    let mut account = |path: &Path, removed: std::io::Result<()>| {
+        if let Err(e) = removed
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            leftovers.push_str(&format!("; {} could not be removed ({e})", path.display()));
+        }
+    };
+    for path in created_files.iter().rev() {
+        account(path, fs::remove_file(path));
+    }
+    if let Some(dir) = created_dir {
+        account(dir, fs::remove_dir(dir));
+    }
+    if !leftovers.is_empty() {
+        match &mut error {
+            BackupError::Durability { source, .. }
+            | BackupError::Io { source, .. }
+            | BackupError::Asset(AssetError::Io { source, .. }) => {
+                *source = std::io::Error::new(source.kind(), format!("{source}{leftovers}"));
+            }
+            BackupError::Layout { detail } => detail.push_str(&leftovers),
+            _ => {
+                return Err(BackupError::Layout {
+                    detail: format!("{error}{leftovers}"),
+                });
+            }
         }
     }
-    // The assets DIRECTORY this attempt created goes with its
-    // payloads (best-effort, exactly like the copy-failure cleanup:
-    // an already-absent or non-empty directory is not an error).
-    if let Some(assets_dir) = assets_dir {
-        let _ = fs::remove_dir(assets_dir);
-    }
-    Err(BackupError::Durability {
-        artifact,
-        source: std::io::Error::new(source.kind(), detail),
-    })
+    Err(error)
 }
 
 /// The destination-directory syncs, in publication order (the
@@ -3148,7 +3072,9 @@ mod tests {
         std::fs::write(&journal_destination, b"journal bytes").unwrap();
         let created = [&db_destination as &Path, &journal_destination];
         let failure = publish_restore_destinations(
+            Ok(()),
             &created,
+            None,
             None,
             |_| -> Result<DirectorySyncMethod, std::io::Error> {
                 Err(std::io::Error::other("injected destination-sync failure"))
@@ -3182,7 +3108,9 @@ mod tests {
             std::fs::set_permissions(&stubborn, std::fs::Permissions::from_mode(0o500)).unwrap();
             let stubborn_created = [&stubborn_db as &Path, &stubborn_journal];
             let failure = publish_restore_destinations(
+                Ok(()),
                 &stubborn_created,
+                None,
                 None,
                 |_| -> Result<DirectorySyncMethod, std::io::Error> {
                     Err(std::io::Error::other("injected destination-sync failure"))
