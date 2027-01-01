@@ -100,6 +100,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod headless;
+mod launch;
 #[cfg(feature = "presentation")]
 mod presentation;
 mod soak;
@@ -604,14 +605,7 @@ impl Finalization {
         let evidence_failure = self
             .evidence
             .as_ref()
-            .filter(|outcome| !outcome.is_complete())
-            .map(|outcome| {
-                format!(
-                    "the evidence package is incomplete ({} samples, first failure: {})",
-                    outcome.total_samples(),
-                    outcome.failure.as_deref().unwrap_or("counts mismatched")
-                )
-            });
+            .and_then(EvidenceOutcome::failure_message);
         match (base, evidence_failure) {
             (Ok(()), None) => Ok(()),
             (Ok(()), Some(evidence)) => Err(format!(

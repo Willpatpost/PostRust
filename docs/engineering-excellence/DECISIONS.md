@@ -12663,3 +12663,12 @@ The hub close/reopen case exercises the acquisition sequence with drop
 probes, checks both failure messages, and reopens the same project after
 a simulated device error. Native device behavior requires separate CI
 and hardware evidence.
+
+Graphical and headless campaign launches share collector startup, campaign
+open and the first recovery sample in `persist_demo/launch.rs`. The
+graphical caller still starts this sequence after renderer creation. Both
+callers supply metadata before the recovery sample. If opening the
+campaign fails there is no session to finalize the collector, so the
+launch path closes it immediately and appends any evidence failure to
+the campaign error. The empty-collection case covers a clean close and
+an injected flush refusal. Execution remains with CI.

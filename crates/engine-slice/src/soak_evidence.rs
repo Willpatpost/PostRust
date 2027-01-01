@@ -1460,6 +1460,16 @@ pub struct EvidenceOutcome {
 }
 
 impl EvidenceOutcome {
+    pub(crate) fn failure_message(&self) -> Option<String> {
+        (!self.is_complete()).then(|| {
+            format!(
+                "the evidence package is incomplete ({} samples, first failure: {})",
+                self.total_samples(),
+                self.failure.as_deref().unwrap_or("counts mismatched")
+            )
+        })
+    }
+
     pub fn is_complete(&self) -> bool {
         self.complete
     }
@@ -1511,6 +1521,14 @@ pub struct EvidenceCollector {
 }
 
 impl EvidenceCollector {
+    /// No session exists to own the collector if campaign open failed.
+    pub(crate) fn finish_after_error(self, primary: String) -> String {
+        match self.finalize().failure_message() {
+            Some(failure) => format!("{primary}; AND {failure}"),
+            None => primary,
+        }
+    }
+
     /// Creates the evidence directory EXCLUSIVELY (S6-C1 HOLD-2: a
     /// pre-existing destination is refused with the typed error — a
     /// previous package is never overwritten, truncated, or deleted,
@@ -2589,6 +2607,25 @@ mod tests {
         let manifest =
             std::fs::read_to_string(root.join("evidence").join("manifest.json")).unwrap();
         assert!(manifest.contains("\"failure\":null"));
+
+        // A failed campaign open also closes an empty collector. A final
+        // flush refusal must survive alongside the original open failure.
+        for fail in [false, true] {
+            let dir = root.join(format!("open-failed-{fail}"));
+            let collector =
+                EvidenceCollector::start(EvidenceConfig::new(&dir, "open-failed")).unwrap();
+            collector.fault_control().set_fail_flushes(fail);
+            let error = collector.finish_after_error("campaign refused".into());
+            if fail {
+                assert!(
+                    error.starts_with("campaign refused; AND the evidence package is incomplete")
+                );
+                assert!(error.contains("injected evidence flush failure"));
+            } else {
+                assert_eq!(error, "campaign refused");
+            }
+            assert!(dir.join("manifest.json").is_file());
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

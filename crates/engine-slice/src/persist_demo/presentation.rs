@@ -1,13 +1,10 @@
 //! Graphical startup and shutdown. Every frame-loop exit returns here for durable close.
 
+use super::DemoOptions;
 use super::soak::{confirmed_publications, publication_terminal};
-use super::{DemoOptions, PersistDemo};
-use crate::sim::SimConfig;
-use crate::soak_evidence::{EvidenceCollector, EvidenceRecord, PersistenceKind, PersistenceSample};
-use crate::soak_scenario::{DEFAULT_STABILIZATION_DEADLINE_SECS, STAGE6_SCENARIO_SEED};
+use crate::soak_scenario::DEFAULT_STABILIZATION_DEADLINE_SECS;
 use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig};
 use engine_shell::{DriverPreference, ShellConfig};
-use std::time::Instant;
 
 mod frames;
 mod report;
@@ -68,98 +65,32 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
     let (app, renderer, _) = presentation.parts();
     renderer.set_overlay_enabled(options.overlay);
 
-    // S6-C1: the evidence collector starts BEFORE the campaign opens
-    // (the open/recovery boundary is the first latency family) and
-    // AFTER the renderer (so the device and presentation metadata are
-    // known). A start failure is a visible error before any session
-    // exists; an open failure finalizes the (empty) package first.
-    let collector = match options.evidence.clone() {
-        Some(config) => Some(
-            EvidenceCollector::start(config)
-                .map_err(|error| format!("start the evidence collector: {error}"))?,
-        ),
-        None => None,
-    };
-    if let Some(evidence) = &collector
-        && options.evidence_fail_writes
-    {
-        evidence.fault_control().set_fail_writes(true);
-    }
-
-    // The campaign: found-and-anchor, or recover (fail closed on
-    // corrupt/divergent/unverifiable state — never an overwrite).
-    let timing = SimConfig::default();
-    let open_start = Instant::now();
-    let (mut demo, launch) = match PersistDemo::open_or_recover(&options.campaign_dir, timing) {
-        Ok(opened) => opened,
-        Err(error) => {
-            if let Some(evidence) = collector {
-                let _ = evidence.finalize();
-            }
-            return Err(error);
+    // Device creation precedes evidence timing. Keep the graphical
+    // metadata and soak settings at this call site.
+    let (mut demo, launch) = super::launch::open(&options, |evidence| {
+        let stats = renderer.stats();
+        evidence.note_metadata("mode", "graphical");
+        evidence.note_metadata("platform", std::env::consts::OS);
+        evidence.note_metadata("gpu", &stats.gpu_name);
+        evidence.note_metadata("device_type", &stats.device_type);
+        evidence.note_metadata("vulkan_api", &stats.api_version);
+        evidence.note_metadata("present_mode", &stats.present_mode);
+        evidence.note_metadata("extent", &format!("{}x{}", stats.extent.0, stats.extent.1));
+        evidence.note_metadata("swapchain_images", &stats.swapchain_images.to_string());
+        evidence.note_metadata("validation_active", &stats.validation_active.to_string());
+        evidence.note_metadata("fps_target", &options.fps.to_string());
+        super::launch::record_build_and_scenario(evidence, &options);
+        if let Some(seconds) = options.soak_wall_seconds {
+            evidence.note_metadata("soak_wall_seconds", &seconds.to_string());
+            evidence.note_metadata(
+                "stabilization_deadline_secs",
+                &options
+                    .stabilization_deadline_secs
+                    .unwrap_or(DEFAULT_STABILIZATION_DEADLINE_SECS)
+                    .to_string(),
+            );
         }
-    };
-    if let Some(evidence) = collector {
-        {
-            let stats = renderer.stats();
-            evidence.note_metadata("mode", "graphical");
-            evidence.note_metadata("platform", std::env::consts::OS);
-            evidence.note_metadata("gpu", &stats.gpu_name);
-            evidence.note_metadata("device_type", &stats.device_type);
-            evidence.note_metadata("vulkan_api", &stats.api_version);
-            evidence.note_metadata("present_mode", &stats.present_mode);
-            evidence.note_metadata("extent", &format!("{}x{}", stats.extent.0, stats.extent.1));
-            evidence.note_metadata("swapchain_images", &stats.swapchain_images.to_string());
-            evidence.note_metadata("validation_active", &stats.validation_active.to_string());
-            evidence.note_metadata("fps_target", &options.fps.to_string());
-            // E5: the BINARY's build provenance — the build-time
-            // stamp from build.rs, never a runtime checkout query
-            // (the runbooks verify the runtime checkout
-            // independently before the run, keeping the two
-            // records separate). The values are the honest
-            // trichotomy (clean / dirty / unknown — an unavailable
-            // tree status never reads as clean) plus the source
-            // disclosure: the manifest either identifies the built
-            // revision or explicitly discloses that it cannot.
-            evidence.note_metadata("git_commit", env!("S7_GIT_COMMIT"));
-            evidence.note_metadata("git_dirty", env!("S7_GIT_DIRTY"));
-            evidence.note_metadata("git_provenance", env!("S7_GIT_PROVENANCE"));
-            if let Some(id) = options.scenario {
-                evidence.note_metadata("scenario", id.as_str());
-                evidence.note_metadata(
-                    "scenario_seed",
-                    &options
-                        .scenario_seed
-                        .unwrap_or(STAGE6_SCENARIO_SEED)
-                        .to_string(),
-                );
-            }
-            if let Some(seconds) = options.soak_wall_seconds {
-                evidence.note_metadata("soak_wall_seconds", &seconds.to_string());
-                evidence.note_metadata(
-                    "stabilization_deadline_secs",
-                    &options
-                        .stabilization_deadline_secs
-                        .unwrap_or(DEFAULT_STABILIZATION_DEADLINE_SECS)
-                        .to_string(),
-                );
-            }
-        }
-        evidence.produce(EvidenceRecord::Persistence(PersistenceSample {
-            kind: PersistenceKind::Recovery,
-            wall_offset_ms: evidence.wall_offset_ms(),
-            tick: demo.start_tick(),
-            latency_ms: Some(open_start.elapsed().as_secs_f64() * 1000.0),
-            outcome: if launch.founded {
-                "founded+anchor".into()
-            } else {
-                "recovered".into()
-            },
-            revision: launch.anchor_revision.map(|revision| revision.to_string()),
-        }));
-        demo.attach_evidence(evidence);
-    }
-    demo.emit_founding_transitions();
+    })?;
 
     {
         let stats = renderer.stats();
