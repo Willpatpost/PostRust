@@ -17,9 +17,8 @@ PAIRS = {
     "src/encounter_benchmark.rs",
     "examples/night_market/main.rs",
     "examples/night_market/packing.rs",
-    *{f"src/{mode}_demo.rs" for mode in (
-        "combat", "corner", "encounter", "garage"
-    )},
+    "src/corner_demo.rs",
+    "src/garage_demo.rs",
 }
 PRODUCT = {
     "src/app.rs", "src/project_cli.rs", "src/physics_replay.rs",

@@ -102,7 +102,7 @@ impl PlayerControls {
         Ok(controls)
     }
 
-    pub(crate) fn load() -> Result<Self, String> {
+    fn load() -> Result<Self, String> {
         fn setting(name: &str) -> Result<Option<String>, String> {
             match std::env::var(name) {
                 Ok(value) => Ok(Some(value)),
