@@ -12711,3 +12711,19 @@ checking the instance collider and its artwork. Assignment also rejects
 an inherited collider. The mesh-role case copies a real assignment into
 a definition and checks both refusals, unchanged bytes and recovery by
 detaching that definition.
+
+## M2 paired Play tick
+
+After each player tick, step crate dynamics, publish the moving box to
+the player world and observe contacts for impacts and animation. Both
+live catch-up and scripted advancement now perform those operations
+in that order. The scripted path previously observed contacts before
+publishing the mirror. Observation reads only the completed dynamics
+tick. Poses are sampled from the resulting state on demand.
+
+Keep edge accumulation inside `PlayerDriver`. The live callback can use
+held movement and sprint because the tick state already carries the
+result of look and jump. A replay recorder would need the consumed
+tick input. The scripted replay battery includes a zero-tick frame
+followed by three ticks, a fixed consumed-input oracle and a negative
+control replaying just the raw frame. There is no new observer API.

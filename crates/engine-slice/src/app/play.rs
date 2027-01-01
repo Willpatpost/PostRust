@@ -650,7 +650,9 @@ impl PlaySession {
         config: &engine_core::PlayerConfig,
         state: &PlayerState,
         intent: &MoveIntent,
-    ) -> StaticCollider {
+        publish: impl FnOnce(StaticCollider),
+        #[cfg(feature = "sqlite")] actor: Option<&mut super::pusher::Pusher>,
+    ) {
         let (min, max) = player_box(state.position, config);
         let walking = walking_velocity(intent, state.yaw, config);
         let pusher = KinematicPusher {
@@ -660,23 +662,29 @@ impl PlaySession {
         };
         dynamics.step(static_room, &[pusher], 1.0 / (MOVEMENT_HZ as f32));
         let (min, max) = session_crate(dynamics).bounds();
-        StaticCollider { min, max }
+        // Publish feedback before observing this tick's contacts. Even
+        // inside catch-up the next movement sees the new box immediately.
+        publish(StaticCollider { min, max });
+        #[cfg(feature = "sqlite")]
+        if let Some(actor) = actor {
+            actor.observe(dynamics);
+        }
     }
 
     fn scripted_tick(&mut self, intent: MoveIntent) {
         self.driver.run_headless(1, |_| intent);
-        let mirror = Self::compose_after_player_tick(
+        let config = *self.driver.config();
+        let state = *self.driver.state();
+        Self::compose_after_player_tick(
             &mut self.dynamics,
             &self.static_room,
-            self.driver.config(),
-            self.driver.state(),
+            &config,
+            &state,
             &intent,
+            |mirror| self.driver.set_moving_box(mirror),
+            #[cfg(feature = "sqlite")]
+            self.pusher.as_deref_mut(),
         );
-        #[cfg(feature = "sqlite")]
-        if let Some(actor) = &mut self.pusher {
-            actor.observe(&self.dynamics);
-        }
-        self.driver.set_moving_box(mirror);
     }
 
     /// The collision world used by movement, camera and gameplay rays.
@@ -762,17 +770,18 @@ impl PlaySession {
             ..
         } = self;
         let step = driver.advance_updating_world(elapsed, intent, budget, |state, world, _| {
-            world.set_moving_box(Self::compose_after_player_tick(
+            // Only held axes and sprint feed walking_velocity. PlayerDriver
+            // already consumed buffered look and jump into the tick state.
+            Self::compose_after_player_tick(
                 dynamics,
                 static_room,
                 &config,
                 state,
                 &intent,
-            ));
-            #[cfg(feature = "sqlite")]
-            if let Some(actor) = pusher {
-                actor.observe(dynamics);
-            }
+                |mirror| world.set_moving_box(mirror),
+                #[cfg(feature = "sqlite")]
+                pusher.as_deref_mut(),
+            );
         });
         self.outcome_at_horizon(u64::from(step.executed_ticks))
     }
@@ -1602,6 +1611,79 @@ mod tests {
         );
     }
 
+    /// A zero-tick frame queues edges. Its held direction expires,
+    /// and the next frame's look contributes only to the first tick.
+    fn buffered_input_matches_tick_replay() {
+        let start = || {
+            let mut play = PlaySession::start([0.; 3]);
+            play.run_scripted(10, |_| MoveIntent::default());
+            assert!(play.readout().player.on_ground);
+            play
+        };
+        let mut live = start();
+        let queued = MoveIntent {
+            look: (0.125, -0.0625),
+            jump_pressed: true,
+            strafe: 1,
+            ..Default::default()
+        };
+        let frame = MoveIntent {
+            look: (0.0625, 0.03125),
+            ..forward()
+        };
+        assert_eq!(
+            live.frame(Duration::ZERO, queued),
+            FrameOutcome::Advanced { ticks: 0 }
+        );
+        assert_eq!(
+            live.frame(frame_ns(3 * TICK_PERIOD_NS), frame),
+            FrameOutcome::Advanced { ticks: 3 }
+        );
+        let mut replay = start();
+        let mut single = start();
+        for (index, intent) in [
+            MoveIntent {
+                look: (0.1875, -0.03125),
+                jump_pressed: true,
+                ..forward()
+            },
+            forward(),
+            forward(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(replay.run_scripted(1, |_| intent), 1);
+            single.frame(frame_ns(TICK_PERIOD_NS), intent);
+            assert_eq!(single.readout(), replay.readout(), "tick {}", index + 11);
+            assert_eq!(
+                single.dynamics_state(),
+                replay.dynamics_state(),
+                "tick {}",
+                index + 11
+            );
+            assert_eq!(
+                single.collision_world().colliders(),
+                replay.collision_world().colliders()
+            );
+        }
+        assert_eq!(live.readout(), replay.readout());
+        assert_eq!(live.fingerprint_hex(), replay.fingerprint_hex());
+        assert_eq!(live.dynamics_state(), replay.dynamics_state());
+        assert_eq!(
+            live.collision_world().colliders(),
+            replay.collision_world().colliders()
+        );
+
+        let mut raw = start();
+        raw.run_scripted(3, |_| frame);
+        assert_ne!(raw.readout().player.yaw, live.readout().player.yaw);
+        assert_ne!(
+            raw.readout().player.position[1],
+            live.readout().player.position[1]
+        );
+    }
+
     /// The scripted input surface (the m4c replay fixture's
     /// foundation): the SAME input sequence driven twice produces
     /// bit-identical final states and IDENTICAL trace fingerprints —
@@ -1609,6 +1691,7 @@ mod tests {
     /// pillar, at the play mode's own surface).
     #[test]
     fn the_scripted_surface_replays_the_same_input_identically() {
+        buffered_input_matches_tick_replay();
         let run = || {
             let mut session = PlaySession::start([1.25, 0.0, -1.5]);
             session.pause();
