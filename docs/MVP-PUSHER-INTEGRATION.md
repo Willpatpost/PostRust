@@ -1219,3 +1219,18 @@ To collect results within the resource controls above, use
 `cargo test --locked -p engine-slice --lib the_service_derives_an_isolated_play_instance -- --nocapture`.
 Retain the tree, output and exit status. Results are pending. Do not
 introduce a transform cache without evidence from the depth comparison.
+
+### M2 tick comparisons
+
+The [paired tick decision](engineering-excellence/DECISIONS.md#m2-paired-play-tick)
+keeps the input buffer in the driver. The scripted replay battery checks
+buffered look and jump across a three-tick frame. The Pusher schedule
+comparison also checks packed poses, impact counts and catch-up debt.
+
+The healthy case in `pp_b4_orchestrated` compares the Stage 4 fingerprint
+and clock with a separately scheduled simulation. The reference reaches
+tick 150 through 140 headless ticks, eight elapsed-time ticks and a
+two-tick debt drain. The comparison spans deactivation, confirmation,
+reactivation, snapshot recovery and the next crossing. Fault cases cover
+retry after a journal refusal, stale publication and an uncertain worker
+outcome. The latter requires `test-support`. These checks await CI.

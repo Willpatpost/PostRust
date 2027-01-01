@@ -30,7 +30,8 @@ use engine_slice::orchestration::{CompletionDisposition, OrchestratedSession, Pu
 // below; test-support only.
 #[cfg(feature = "test-support")]
 use engine_slice::orchestration::SubmitRefusal;
-use engine_slice::region::{RegionConfig, RegionDirector};
+use engine_slice::region::{RegionConfig, RegionDirector, stage4_state_fingerprint};
+use engine_slice::sim::{HeadlessRun, SimConfig, SimDriver};
 use engine_slice::store::{SessionStore, StoreLocation};
 // (dec2 F-31, the CD-03 test-support feature — the crash-test-seams
 // precedent applied to the worker's fault-control machinery) The
@@ -171,6 +172,55 @@ fn is_worker_refusal(error: &TransitionError) -> bool {
     )
 }
 
+/// The same near-region scenario as scenario_pair, driven through
+/// elapsed-time scheduling. The final ten ticks include two owed ticks.
+fn scheduled_reference() -> SimDriver {
+    let mut driver = SimDriver::with_regions(
+        NpcConfig::default(),
+        SimConfig {
+            budget: 200,
+            near_reserve: Some(60),
+            max_catchup_per_frame: 8,
+            ..SimConfig::default()
+        },
+        RegionConfig::default(),
+        &near_presence(),
+    )
+    .unwrap();
+    assert_eq!(driver.run_headless(140), HeadlessRun::Completed);
+    let frame = driver.advance(Duration::from_nanos(driver.tick_period_ns() * 10));
+    assert_eq!((frame.executed_ticks, frame.outstanding_ticks), (8, 2));
+    let drain = driver.advance(Duration::ZERO);
+    assert_eq!((drain.executed_ticks, drain.outstanding_ticks), (2, 0));
+    assert_eq!(drain.campaign_tick, Tick(150));
+    driver
+}
+
+fn campaign_state(session: &OrchestratedSession) -> (Tick, u64) {
+    (
+        session.clock(),
+        stage4_state_fingerprint(session.spine(), session.director()),
+    )
+}
+
+fn assert_matches_schedule(session: &OrchestratedSession, driver: &SimDriver) {
+    let tick = driver.spine().clock();
+    assert_eq!(
+        campaign_state(session),
+        (
+            tick,
+            stage4_state_fingerprint(driver.spine(), driver.director().unwrap())
+        ),
+        "campaign state at tick {tick:?}"
+    );
+}
+
+fn advance_reference(driver: &mut SimDriver, sample: PresenceSample) {
+    driver.set_presence_sample(sample);
+    let frame = driver.advance(Duration::from_nanos(driver.tick_period_ns()));
+    assert_eq!((frame.executed_ticks, frame.outstanding_ticks), (1, 0));
+}
+
 // ------------------------------------------------------- the tick regressions
 
 /// 1 — the healthy orchestrated tick matches the accepted
@@ -182,8 +232,12 @@ fn the_healthy_tick_matches_the_durable_crossing_behavior() {
     let dir = TestDir::new("tick-healthy");
     let location = found_location(&dir, false);
     let mut session = orchestrated(&dir);
+    let mut reference = scheduled_reference();
+    assert_matches_schedule(&session, &reference);
     // The far boundary: region 4's live-to-dormant transition.
     let report = session.tick(&far_presence()).unwrap();
+    advance_reference(&mut reference, far_from_region_4());
+    assert_matches_schedule(&session, &reference);
     // The far boundary transitions both sides (the fixture's far
     // presence sits at region 0's center, so the far side activates
     // while the near side deactivates) — region 4 is the
@@ -198,8 +252,11 @@ fn the_healthy_tick_matches_the_durable_crossing_behavior() {
         session.commit_canonical().unwrap(),
         CommitOutcome::Confirmed(_)
     ));
+    assert_matches_schedule(&session, &reference);
     // The near boundary: the durable reactivation.
     session.tick(&near_presence()).unwrap();
+    advance_reference(&mut reference, near_region_4());
+    assert_matches_schedule(&session, &reference);
     assert_ne!(session.region_level(4), LodLevel::Dormant);
     // Publish the reactivated state — the recovery anchor (the
     // activation itself journals nothing by the accepted design, so
@@ -216,7 +273,10 @@ fn the_healthy_tick_matches_the_durable_crossing_behavior() {
     let mut recovered =
         OrchestratedSession::recover(&location, &dir.journal(), "pp-b4-orch").unwrap();
     assert_ne!(recovered.region_level(4), LodLevel::Dormant);
+    assert_matches_schedule(&recovered, &reference);
     recovered.tick(&far_presence()).unwrap();
+    advance_reference(&mut reference, far_from_region_4());
+    assert_matches_schedule(&recovered, &reference);
     assert_eq!(recovered.region_level(4), LodLevel::Dormant);
 }
 
@@ -273,7 +333,11 @@ fn a_journal_failure_prevents_the_clock_advance() {
     drop(session);
     let mut recovered =
         OrchestratedSession::recover(&location, &dir.journal(), "pp-b4-orch").unwrap();
+    let mut reference = scheduled_reference();
+    assert_matches_schedule(&recovered, &reference);
     recovered.tick(&far_presence()).unwrap();
+    advance_reference(&mut reference, far_from_region_4());
+    assert_matches_schedule(&recovered, &reference);
     assert_eq!(recovered.region_level(4), LodLevel::Dormant);
 }
 
@@ -439,6 +503,7 @@ fn capture_a_stale_after_confirmation_never_rebased() {
     ));
     let advanced = oracle_head_at(&location);
     assert_ne!(advanced, captured_parent);
+    let before = campaign_state(&session);
     // The stale submission: rejected, never rebased.
     let handle = session.submit_publication(capture).unwrap();
     match session.wait_publication(handle).unwrap() {
@@ -448,6 +513,7 @@ fn capture_a_stale_after_confirmation_never_rebased() {
         }
         other => panic!("the stale capture must reject: {other:?}"),
     }
+    assert_eq!(campaign_state(&session), before);
     // The chain holds no A-candidate revision: the head is still the
     // confirmation's, and the chain is the founding, the boundary's
     // C1 covering (the same exact state the capture took, published
@@ -677,6 +743,7 @@ fn worker_death_without_polling_refuses_progression() {
     let mut session = orchestrated(&dir);
     // The T1 evidence for the confirmation that triggers the death.
     session.tick(&far_presence()).unwrap();
+    let before = campaign_state(&session);
     session.fault_control().set(WorkerFault::PanicNext);
     // The confirmation's append job kills the worker (its outcome is
     // the honest Unknown class — the pipeline's retained candidate).
@@ -705,6 +772,7 @@ fn worker_death_without_polling_refuses_progression() {
         1,
     ));
     assert!(schedule_refusal.is_err());
+    assert_eq!(campaign_state(&session), before);
 }
 
 /// 13 — both providers preserve chain integrity and the correct

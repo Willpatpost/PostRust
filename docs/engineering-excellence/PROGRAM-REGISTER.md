@@ -63,7 +63,11 @@ The public census tuple remains available to device tests. CI and native
 device results remain separate from the source inventory.
 [Checked Play startup](DECISIONS.md#m2-checked-play-startup) now resolves
 editor and saved poses through the same admission path and checks the
-collision world before creating the runtime. Execution evidence is pending.
+collision world before creating the runtime. The viewport keeps the checked
+proxies. The [derivation workload](../MVP-PUSHER-INTEGRATION.md#m2-checked-play-derivation)
+and [paired tick checks](DECISIONS.md#m2-paired-play-tick) await execution.
+The campaign comparison covers elapsed-time debt, region changes,
+publication, recovery and retry. No new recording API was added.
 
 ### M0 baseline
 
