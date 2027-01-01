@@ -6483,6 +6483,9 @@ pub(super) mod tests {
         let start = || service.derive_saved_play_for_object(1).unwrap();
         let mut grouped = start().into_live_preview();
         let mut single = start().into_live_preview();
+        // This bounded test twin exposes the intermediate player states
+        // without retaining a trace in the interactive preview.
+        let mut traced = start();
         let mut scripted = start();
         assert!(!grouped.driver_continuation().record_trace);
         let edge = MoveIntent {
@@ -6532,8 +6535,10 @@ pub(super) mod tests {
                 let pending = buffer && batch == 0;
                 if pending {
                     grouped.frame(Duration::ZERO, edge);
+                    traced.frame(Duration::ZERO, edge);
                 }
                 run::advance_play(&mut grouped, Duration::from_nanos(PERIOD * 3), held, None);
+                traced.frame(Duration::from_nanos(PERIOD * 3), held);
                 for index in 0..3 {
                     let consumed = if pending && index == 0 {
                         MoveIntent {
@@ -6554,6 +6559,8 @@ pub(super) mod tests {
                         scripted.pusher.as_ref().unwrap().impacts
                     );
                 }
+                assert_eq!(traced.fingerprint_hex(), scripted.fingerprint_hex());
+                assert_eq!(traced.dynamics_state(), grouped.dynamics_state());
                 assert_eq!(grouped.readout(), scripted.readout());
                 assert_eq!(grouped.dynamics_state(), scripted.dynamics_state());
                 assert_eq!(pose(&grouped), pose(&scripted));
@@ -6565,10 +6572,50 @@ pub(super) mod tests {
                 assert!(!grouped.driver_continuation().pending_jump);
             }
         }
-        for session in [&grouped, &single, &scripted] {
+        for session in [&grouped, &single, &scripted, &traced] {
             assert_eq!(session.refused_steps(), (0, 0));
             assert_eq!(session.pusher.as_ref().unwrap().impacts, 2);
         }
+
+        // Ten ticks due, eight allowed. Pausing retains the two owed
+        // ticks. An explicit step is additional and zero elapsed time
+        // on resume must drain the original debt with the new direction.
+        let mut delayed = start();
+        let mut reference = start();
+        delayed.frame(Duration::ZERO, edge);
+        delayed.pause();
+        delayed.frame(Duration::from_secs(1), edge);
+        assert_eq!(delayed.readout().tick, 0);
+        delayed.pause();
+        delayed.frame(Duration::from_nanos(PERIOD * 10), play_forward());
+        assert_eq!(delayed.readout().tick, 8);
+        assert_eq!(delayed.readout().outstanding, 2);
+        delayed.pause();
+        delayed.request_step();
+        delayed.frame(Duration::from_secs(1), edge);
+        assert_eq!(delayed.readout().tick, 9);
+        assert_eq!(delayed.readout().outstanding, 2);
+        delayed.frame(Duration::from_secs(1), edge);
+        assert_eq!(delayed.readout().tick, 9);
+        delayed.pause();
+        let reverse = MoveIntent {
+            forward: -1,
+            ..Default::default()
+        };
+        delayed.frame(Duration::ZERO, reverse);
+        assert_eq!(
+            reference.run_scripted(11, |tick| match tick {
+                0..=7 => play_forward(),
+                8 => edge,
+                _ => reverse,
+            }),
+            11
+        );
+        assert_eq!(delayed.readout(), reference.readout());
+        assert_eq!(delayed.fingerprint_hex(), reference.fingerprint_hex());
+        assert_eq!(delayed.dynamics_state(), reference.dynamics_state());
+        assert_eq!(pose(&delayed), pose(&reference));
+        assert_eq!(delayed.refused_steps(), (0, 0));
     }
 
     #[test]

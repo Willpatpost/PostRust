@@ -708,7 +708,8 @@ same shell. Open the project at `$r` after the room leg exits.
 
 The room leg opens a saved project with the first object as the crate,
 advances Play through the editor frame and audio path and writes PPMs at
-ticks 0 and 55. It requires different images and shadow maps, one proxy
+ticks 0 and 55. It also [replaces the swapchain three times](#m1-play-and-swapchain-replacement)
+at tick 55. It requires different images and shadow maps, one proxy
 draw per capture, one impact, active audio, no refused cues and clean
 validation. The color and depth legs use the separate controlled skin
 fixture. The depth leg now explicitly enables the shadow pass and puts
@@ -1028,3 +1029,35 @@ patches against `bf6120b8` in the review archive.
 
 Process exit and concurrent visibility cannot establish power-loss
 durability, sustained disk recovery or permission to use valuable data.
+
+### M1 Play and swapchain replacement
+
+The [room diagnostic](../crates/engine-slice/src/app/hub/pusher_device.rs)
+still writes only the original two poses. At tick 55 it holds the player,
+crate, animation and simulation fixed. It forces an out-of-date acquire
+at the original extent, resizes to 803 × 503 and restores the original
+extent. Each replacement must recreate the swapchain and present a
+nonempty first frame with one player draw. Verify actual drawable pixels
+on scaled displays. A drawable with even dimensions cannot prove this
+odd-extent case. Each replacement checks the complete shadow map bitwise.
+Both original-size replacements also check the color bytes. A synthetic
+acquire failure does not exercise a real presentation failure.
+
+On the same Apple M1 setup, intermediate tree
+`32255a69edc65a83141ede11a43391ee70ad2c28` (patch against `5297d46b`),
+run these through the [monitored setup](#resource-limits). Use the
+[disposable room and library setup](#m1-checks).
+
+| Command | Exit | Local result |
+| --- | --- | --- |
+| `cargo test --locked -p engine-slice --lib -- pusher_import_place_play_stop_reopen_and_replay app::play::tests:: --test-threads=2` | 0 | 25 passed, including pause, step, outstanding ticks, grouped trace comparison and tick horizon |
+| `cargo build --locked -p engine-slice --example pusher_device --features test-support` | 0 | Debug build |
+| `"$d/pusher_device" room "$r" "$d/new-room"` | 0 | Five frames, three replacements, one impact, zero refused cues and zero validation warnings or errors |
+| `cmp "$base/tick-$tick.ppm" "$d/new-room/tick-$tick.ppm"` for ticks 0 and 55 | 0 each | Both original-size captures identical to the local `8a7d5f3d` baseline |
+
+The trace comparison enables recording only in a bounded test session.
+Live preview continues with recording off. The ten-tick case executes
+eight ticks, retains two through a paused single step, then drains both
+on a zero-time frame after resuming. An eleven-tick script independently
+specifies the direction changes and jump. Compare the player fingerprint,
+authoritative readout, crate state and pose bytes.

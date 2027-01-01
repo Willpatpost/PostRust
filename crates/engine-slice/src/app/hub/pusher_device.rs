@@ -14,7 +14,8 @@ use std::{
 };
 
 /// Render the checked project through the editor submission path and
-/// capture both poses. Only the supplied destination receives images.
+/// capture both poses across swapchain replacements. Only the supplied
+/// destination receives images.
 pub fn check_pusher_room(project: &Path, output: &Path) -> Result<(), String> {
     std::fs::create_dir(output).map_err(|e| e.to_string())?;
     let mut hub = Hub::new(Err(io::Error::other(
@@ -82,20 +83,79 @@ fn render(state: &mut ProjectScreen, output: &Path) -> Result<(), Box<dyn std::e
         let play = state.play.as_ref().unwrap();
         push_play_crate(&mut world, state, play);
         let figure = Figure::for_screen(state, &mut scratch)?.ok_or("no player figure")?;
-        let mut submission =
-            play_submission(extent.0 as f32 / extent.1 as f32, extent, &world, &[], play);
-        run::preview_lighting(&mut submission, &program);
-        figure.submit(&mut submission);
-        renderer.request_frame_capture()?;
-        renderer.request_shadow_map_capture()?;
-        let frame = renderer.submit_frame(submission)?;
-        if !frame.presented || frame.geometry.proxy_draw_calls != 1 {
-            return Err("expected one presented player draw".into());
+        // Freeze simulation, animation and audio while replacing only
+        // presentation resources. Every request must yield a fresh pair.
+        let mut capture =
+            |size: (u32, u32), inject: bool| -> Result<_, Box<dyn std::error::Error>> {
+                let mut submission =
+                    play_submission(size.0 as f32 / size.1 as f32, size, &world, &[], play);
+                run::preview_lighting(&mut submission, &program);
+                figure.submit(&mut submission);
+                renderer.request_frame_capture()?;
+                renderer.request_shadow_map_capture()?;
+                if inject {
+                    renderer.inject_acquire_out_of_date();
+                }
+                let frame = renderer.submit_frame(submission)?;
+                if !frame.presented || frame.deferred || frame.geometry.proxy_draw_calls != 1 {
+                    return Err(format!("Pusher frame at {size:?}: {frame:?}").into());
+                }
+                let image = renderer.take_frame_capture()?.ok_or("missing image")?;
+                let map = renderer
+                    .take_shadow_map_capture()?
+                    .ok_or("missing shadow map")?;
+                let (pixels, tail) = image.bytes.as_chunks::<4>();
+                if (image.width, image.height) != size
+                    || !tail.is_empty()
+                    || pixels.len() != image.width as usize * image.height as usize
+                    || pixels.iter().all(|p| p == &pixels[0])
+                {
+                    return Err("stale extent or empty image".into());
+                }
+                if map.extent == 0
+                    || map.depths.len() != (map.extent as usize).pow(2)
+                    || map.depths.iter().any(|z| !(0.0..=1.0).contains(z))
+                {
+                    return Err("incomplete or invalid shadow map".into());
+                }
+                Ok((image, map, frame.recreated))
+            };
+        let (image, map, _) = capture(extent, false)?;
+        if tick == 55 {
+            let original = app.window_size();
+            let mut window = app.window().clone();
+            let odd = (803, 503);
+            for target in [None, Some(odd), Some(original)] {
+                if let Some((w, h)) = target {
+                    window.set_size(w, h)?;
+                    window.sync();
+                    let _ = app.frame();
+                }
+                let actual = window.size_in_pixels();
+                if target == Some(odd) && (actual.0.is_multiple_of(2) || actual.1.is_multiple_of(2))
+                {
+                    return Err(format!("odd drawable unavailable: {actual:?}").into());
+                }
+                if target != Some(odd) && actual != extent {
+                    return Err(format!("original extent was not restored: {actual:?}").into());
+                }
+                let (next, shadow, recreated) = capture(actual, target.is_none())?;
+                if !recreated {
+                    return Err(format!("swapchain not replaced at {actual:?}").into());
+                }
+                if image.format != next.format
+                    || (actual == extent && image.bytes != next.bytes)
+                    || !map
+                        .depths
+                        .iter()
+                        .map(|v| v.to_bits())
+                        .eq(shadow.depths.iter().map(|v| v.to_bits()))
+                {
+                    return Err(format!("frozen pose changed at {actual:?}").into());
+                }
+                println!("tick {tick} replacement {actual:?}, shadow identical");
+            }
         }
-        let image = renderer.take_frame_capture()?.ok_or("missing image")?;
-        let map = renderer
-            .take_shadow_map_capture()?
-            .ok_or("missing shadow map")?;
         let mut file = io::BufWriter::new(std::fs::File::create_new(
             output.join(format!("tick-{tick}.ppm")),
         )?);
@@ -122,6 +182,7 @@ fn render(state: &mut ProjectScreen, output: &Path) -> Result<(), Box<dyn std::e
         audio.cues_refused()
     );
     if !stats.validation_active
+        || stats.frames_presented != 5
         || stats.validation_errors != 0
         || stats.validation_warnings != 0
         || captures[0] == captures[1]
