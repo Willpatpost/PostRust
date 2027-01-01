@@ -1,0 +1,89 @@
+//! Native presentation ownership. The mode supplies settings and any
+//! work that must happen after window creation but before renderer startup.
+
+use engine_renderer::{RenderConfig, Renderer, RendererError};
+use engine_shell::{ShellApp, ShellConfig};
+
+/// Fields drop in declaration order. Renderer teardown waits for GPU work
+/// and destroys the surface while the window is alive. Mode resources
+/// (including audio callbacks) also finish before the SDL owner goes away.
+pub(crate) struct Presentation<T, S = ShellApp, R = Renderer> {
+    renderer: R,
+    prepared: T,
+    shell: S,
+}
+
+impl<T> Presentation<T> {
+    pub(crate) fn open(
+        shell: ShellConfig,
+        render: RenderConfig,
+        prepare: impl FnOnce(&mut ShellApp) -> Result<T, String>,
+        renderer_error: impl FnOnce(RendererError) -> String,
+    ) -> Result<Self, String> {
+        acquire(ShellApp::new(shell), prepare, |app| {
+            Renderer::new(app.window(), render).map_err(renderer_error)
+        })
+    }
+
+    pub(crate) fn parts(&mut self) -> (&mut ShellApp, &mut Renderer, &mut T) {
+        (&mut self.shell, &mut self.renderer, &mut self.prepared)
+    }
+}
+
+fn acquire<T, S, R>(
+    shell: Result<S, String>,
+    prepare: impl FnOnce(&mut S) -> Result<T, String>,
+    render: impl FnOnce(&S) -> Result<R, String>,
+) -> Result<Presentation<T, S, R>, String> {
+    let mut shell = shell?;
+    let prepared = prepare(&mut shell)?;
+    let renderer = render(&shell)?;
+    Ok(Presentation {
+        renderer,
+        prepared,
+        shell,
+    })
+}
+
+/// Drive the actual acquisition and drop order without a native window.
+#[cfg(all(test, feature = "sqlite"))]
+pub(crate) fn check_lifetime() {
+    use std::cell::RefCell;
+
+    struct Probe<'a>(&'static str, &'a RefCell<Vec<&'static str>>);
+    impl Drop for Probe<'_> {
+        fn drop(&mut self) {
+            self.1.borrow_mut().push(self.0);
+        }
+    }
+
+    for (failure, released) in [
+        ("shell", &[][..]),
+        ("prepare", &["shell"]),
+        ("renderer", &["prepare", "shell"]),
+        ("loop", &["renderer", "prepare", "shell"]),
+        ("", &["renderer", "prepare", "shell"]),
+    ] {
+        let log = RefCell::new(Vec::new());
+        let start = |name| {
+            if name == failure {
+                Err(String::from(name))
+            } else {
+                Ok(Probe(name, &log))
+            }
+        };
+        let run = || {
+            let _owner = acquire(start("shell"), |_| start("prepare"), |_| start("renderer"))?;
+            if failure == "loop" {
+                return Err(String::from("loop"));
+            }
+            Ok(())
+        };
+        let result = run();
+        assert_eq!(
+            result.as_ref().err().map(String::as_str),
+            (!failure.is_empty()).then_some(failure)
+        );
+        assert_eq!(&*log.borrow(), released, "failure at {failure}");
+    }
+}

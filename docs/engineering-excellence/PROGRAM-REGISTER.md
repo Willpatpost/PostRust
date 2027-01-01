@@ -57,7 +57,9 @@ M1 physical and independent acceptance remain open. See the
 [scope and verification notes](../MVP-PUSHER-INTEGRATION.md#m2-movement-and-controls)
 and the [constructor inventory](../MVP-PUSHER-INTEGRATION.md#m2-presentation-ownership-inventory).
 Preview lighting shares the original bias with corner and garage.
-The next M2 task is shared presentation lifetime for two callers.
+[Shared presentation lifetime](DECISIONS.md#m2-presentation-lifetime)
+starts with the hub and render demo. The constructor census tracks
+remaining callers as they migrate.
 
 ### M0 baseline
 

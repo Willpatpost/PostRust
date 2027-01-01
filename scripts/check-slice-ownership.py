@@ -11,7 +11,7 @@ SLICE = ROOT / "crates/engine-slice"
 # Keep exceptions visible as presentation lifetime moves into one owner.
 # Device tests in tests/ deliberately exercise native constructors directly.
 PAIRS = {
-    "src/app/hub/run.rs",
+    "src/presentation.rs",
     "src/app/hub/pusher_device.rs",
     "src/census/composition.rs",
     "src/encounter_benchmark.rs",
@@ -19,13 +19,13 @@ PAIRS = {
     "examples/night_market/main.rs",
     "examples/night_market/packing.rs",
     *{f"src/{mode}_demo.rs" for mode in (
-        "combat", "corner", "encounter", "garage", "playable", "player", "render"
+        "combat", "corner", "encounter", "garage", "playable", "player"
     )},
 }
 PRODUCT = {
     "src/app.rs", "src/project_cli.rs", "src/physics_replay.rs",
     "src/replay_checkpoint.rs", "src/replay_report.rs",
-    "src/movement.rs", "src/lighting.rs", "src/player_controls.rs",
+    "src/presentation.rs", "src/movement.rs", "src/lighting.rs", "src/player_controls.rs",
 }
 
 

@@ -313,25 +313,27 @@ fn selected_world_bounds(state: &ProjectScreen) -> Option<([f32; 3], [f32; 3])> 
 
 /// Opens the desktop hub and closes the active campaign before returning.
 pub fn run_hub() -> Result<(), String> {
-    let mut app = ShellApp::new(ShellConfig {
+    let shell = ShellConfig {
         title: "PostRust".to_owned(),
         width: MENU_SIZE.0,
         height: MENU_SIZE.1,
         target_fps: FRAME_RATE,
         driver: DriverPreference::Real,
-    })?;
-    let mut renderer = Renderer::new(
-        app.window(),
-        RenderConfig {
-            demo_scene: DemoScenePreference::Omitted,
-            ..Default::default()
-        },
-    )
-    .map_err(|error| format!("Open project hub renderer. {error}"))?;
+    };
+    let render = RenderConfig {
+        demo_scene: DemoScenePreference::Omitted,
+        ..Default::default()
+    };
+    let mut presentation = crate::presentation::Presentation::open(
+        shell,
+        render,
+        |_| Ok(()),
+        |error| format!("Open project hub renderer. {error}"),
+    )?;
+    let (app, renderer, _) = presentation.parts();
     let mut hub = Hub::new(PreferencesStore::local());
-    let result = run_window(&mut app, &mut renderer, &mut hub);
-    let close = hub.close_project();
-    result.and(close)
+    let result = run_window(app, renderer, &mut hub);
+    hub.finish_window(result)
 }
 
 pub(super) fn update_scene(
@@ -1547,7 +1549,27 @@ mod tests {
             bits(viewport::EDITOR_EYE),
             "the reopened project starts at the layout camera"
         );
-        hub.close_project().unwrap();
+        // A failing loop must still release the real writer for the
+        // next window, and a secondary close failure must remain visible.
+        assert_eq!(
+            hub.finish_window(Err("device lost".into())),
+            Err("device lost".into())
+        );
+        assert!(matches!(hub.screen, Screen::Home));
+        hub.opened_project(crate::app::ProjectService::open(&root.join("Second")));
+        assert!(matches!(hub.screen, Screen::Project(_)), "{:?}", hub.error);
+        hub.finish_window(Ok(())).unwrap();
+
+        use crate::app::hub::project::window_outcome;
+        assert_eq!(
+            window_outcome(Err("device lost".into()), Err("close failed".into())),
+            Err("device lost\nclose failed".into())
+        );
+        assert_eq!(
+            window_outcome(Ok(()), Err("close failed".into())),
+            Err("close failed".into())
+        );
+        crate::presentation::check_lifetime();
         std::fs::remove_dir_all(root).unwrap();
     }
 

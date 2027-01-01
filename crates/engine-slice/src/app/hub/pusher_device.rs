@@ -28,8 +28,7 @@ pub fn check_pusher_room(project: &Path, output: &Path) -> Result<(), String> {
         (Screen::Project(state), None) => render(state, output).map_err(|e| e.to_string()),
         _ => Err("project did not open".into()),
     };
-    let close = hub.close_project();
-    result.and(close)
+    hub.finish_window(result)
 }
 
 fn render(state: &mut ProjectScreen, output: &Path) -> Result<(), Box<dyn std::error::Error>> {

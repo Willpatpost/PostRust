@@ -12639,3 +12639,27 @@ re-export the established names through `player_demo`. The hub maps
 its canonical keys directly. Demo startup remapping remains opt-in at
 its callers. Street and gatehouse each set their own step height. The
 10 Hz default campaign clock remains independently configurable.
+
+## M2 presentation lifetime
+
+The private, presentation-only owner in `engine-slice/src/presentation.rs`
+creates the shell, runs mode-specific preparation, then opens the renderer
+on that window. Its fields release the renderer first, then prepared
+resources and finally the shell. This preserves the renderer's existing
+GPU teardown and keeps SDL alive while audio callbacks are released.
+The loop borrows each resource separately. Returning a tuple of owned
+resources would make destruction order depend on each caller.
+
+The first consumers are the desktop hub and the rendering demo. Each
+supplies its existing shell and renderer configs, startup behavior and
+renderer diagnostic. The hub omits demo geometry. The rendering demo
+requests capture before creating its renderer and includes the demo scene.
+Keep loop policy, persistence and evidence timing at their respective
+call sites. A presentation failure still requires a project close. If
+both fail, report the original failure first and the close failure on
+the following line. The same rule applies to the Pusher room check.
+
+The hub close/reopen case exercises the acquisition sequence with drop
+probes, checks both failure messages, and reopens the same project after
+a simulated device error. Native device behavior requires separate CI
+and hardware evidence.

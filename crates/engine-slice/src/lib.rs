@@ -118,6 +118,8 @@ pub mod playable_demo;
 #[cfg(feature = "presentation")]
 mod player_controls;
 pub mod player_demo;
+#[cfg(feature = "presentation")]
+mod presentation;
 pub mod presentation_options;
 pub mod region;
 #[cfg(feature = "presentation")]
