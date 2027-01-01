@@ -72,10 +72,16 @@ fn row(count: usize) -> SceneProgram {
     s
 }
 
+fn nearest_row(count: usize) -> SceneProgram {
+    let mut scene = row(count);
+    scene.textures[0].role = engine_renderer::textures::TextureRole::PixelArt;
+    scene
+}
+
 #[test]
 fn width_tracks_packed_count_and_never_truncates_an_index() {
-    let narrow = prove(row(16384));
-    let wide = prove(row(16385));
+    let narrow = prove(nearest_row(16384));
+    let wide = prove(nearest_row(16385));
     assert_eq!(narrow.mesh.vertices.len(), 65536);
     assert_eq!(wide.mesh.vertices.len(), 65540);
     assert!(matches!(
@@ -83,6 +89,19 @@ fn width_tracks_packed_count_and_never_truncates_an_index() {
         IndexStream::U16(_)
     ));
     assert!(matches!(wide.indexed.unwrap().stream, IndexStream::U32(_)));
+
+    // The paving texture uses trilinear filtering. A separated diagonal
+    // must be included in the width calculation before writing any indices.
+    for count in [13_107, 13_108, 16_384, 16_385] {
+        let packed = prove(row(count));
+        assert_eq!(packed.mesh.vertices.len(), 5 * count);
+        let stream = packed.indexed.unwrap().stream;
+        assert_eq!(matches!(stream, IndexStream::U16(_)), count == 13_107);
+        assert_eq!(
+            (0..6).map(|i| stream.index(i)).collect::<Vec<_>>(),
+            [0, 1, 2, 0, 3, 4]
+        );
+    }
 }
 
 #[test]
@@ -93,6 +112,9 @@ fn skip_split_pairs_and_empty_draws_preserve_seams_and_refuse_bad_ranges() {
     s.mesh.vertices[9].normal[0] = -0.0;
     s.mesh.vertices[6].normal[0] = 0.0;
     s.mesh.vertices[16].uv[0] += 0.01;
+    let filtered = prove(s.clone());
+    assert_eq!(filtered.mesh.draws, vec![0..3, 3..3, 3..53]);
+    s.textures[0].role = engine_renderer::textures::TextureRole::PixelArt;
     let packed = prove(s);
     assert_eq!(packed.mesh.draws, vec![0..3, 3..3, 3..46]);
     let mut single = row(1);

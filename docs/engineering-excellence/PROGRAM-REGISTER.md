@@ -45,7 +45,7 @@ until the required physical and independent evidence is accepted.
 | Checked Play | [Hub tests](../../crates/engine-slice/src/app/hub/battery.rs) compare a working parent and child against saved transforms through Stop, save and reopen. Pusher compares individual ticks, batched frames without audio and scripted inputs including jump, look, focus cancellation and recontact. | Physical focus and pointer recovery across platforms. |
 | SQLite | [Configuration and commit decisions](DECISIONS.md#m1-sqlite-configuration-and-transaction-outcomes) cover typed refusal before file creation, cleanup semantics and SQL extension denial. | Other hosts verify their platform counts in CI. |
 | Recovery | [Joint subprocess test](../../crates/engine-slice/tests/cli_corpus/pusher_recovery.rs) exits immediately before and after manifest publication, the first asset rename and final restore directory sync. It verifies the isolated backup, new-process restore, head, asset bytes, retained undo, replay and the next edit. | Real power interruption, long-lived reclamation with readers and valuable-data approval remain separate. Never delete a real project to reproduce a test. |
-| Graphics | [Device protocol and comparisons](../MVP-PUSHER-INTEGRATION.md#architecture-milestone-m1-graphics-comparison) retain raw depth and exact color comparisons. | MoltenVK divergence remains open. Keep the physical, listening and merge holds. |
+| Graphics | [Device protocol and comparisons](../MVP-PUSHER-INTEGRATION.md#architecture-milestone-m1-graphics-comparison) retain raw depth and exact color comparisons. | [Filtered packing](../MVP-PUSHER-INTEGRATION.md#m1-filtered-panel-correction) matches the 14 original Apple M1 debug views locally. Independent review, physical depth, listening and merge remain pending. |
 
 ### M0 baseline
 
@@ -86,7 +86,7 @@ pusher_run python3 -X utf8 scripts/verify-pusher.py "$d/base-default" "$d/base-s
 | Pusher | `verify-pusher.py` pins the 150-tick bytes and challenges selection, missing collider, edited spawn, a changed impact and corrupt skin and collider files. |
 | Broader corpus | Existing hub tests cover empty scenes, reparenting, blocked spawn and failed import. `pp_b1_backup` and `cli_corpus` cover asset recovery. Extend these in M1 before changing application structure. |
 | Independent source review | Pending for the milestone changes. Collect exact diff, base, candidate and reviewer verdict. |
-| Physical graphics | **HOLD** for independent Pusher depth at 3 × 10⁻⁷. The 2.38 × 10⁻⁷ figure is owner-reported. Marquee flat versus culled remains a separate investigation. |
+| Physical graphics | **HOLD** for independent Pusher depth at 3 × 10⁻⁷. The 2.38 × 10⁻⁷ figure is owner-reported. See the M1 follow-up above for separate Marquee evidence. |
 | Listening and sustained hardware | Pending listening review and controlled native-panel qualification. |
 | Valuable projects, distribution and merge | Separate owner decisions remain on hold. Use disposable projects. |
 
@@ -95,7 +95,7 @@ pusher_run python3 -X utf8 scripts/verify-pusher.py "$d/base-default" "$d/base-s
 
 Merged at `0c7e6c72` after #361 (`7845514a`). [Marquee street](DECISIONS.md#marquee-street)
 records the free look controls, fixed contact geometry, pavement lighting,
-4K evidence and the open MoltenVK comparison. The changes live in
+4K evidence and the original MoltenVK comparison. The changes live in
 `crates/engine-slice/examples/night_market`.
 
 ## Coverage bloom

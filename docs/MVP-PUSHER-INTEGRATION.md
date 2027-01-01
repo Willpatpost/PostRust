@@ -62,8 +62,8 @@ volume is not evidence of correctness.
   11-joint stride.
 - Residency, content-addressed texture reuse, chunked upload, and retirement
   prototypes exist, but continuous open-world streaming is not established.
-- The latest Marquee record retains an open MoltenVK flat-versus-culled capture
-  divergence: 10 of 14 views differed.
+- The historical Marquee flat-versus-culled difference on MoltenVK has a
+  [local correction and exact image comparison](#m1-filtered-panel-correction).
 
 ## 2. Target hardware and acceptance order
 
@@ -961,3 +961,32 @@ configuration and documentation are separate from these runs.
 
 The ignored cases have their own prerequisites. Neither these counts nor
 the device commands above clear the complete hardware matrix.
+
+### M1 filtered-panel correction
+
+The [packing decision](engineering-excellence/DECISIONS.md#m1-filtered-quad-packing)
+records the isolated device failure and the extra vertex per trilinear
+pair. Keep the historical failures above. The following is a new local
+comparison with the original physical Apple M1 debug captures from
+`8a7d5f3d` (tree `ae6cb87190671dc14ac4c5fd0053d21297a77b4e`).
+
+On tree `f2cbfae91b80d4ca9a5819143e68f77b017222bf`, repeat the
+[three capture commands](#architecture-milestone-m1-graphics-comparison)
+on that same project with fresh destinations (exit 0 each).
+Run `python3 scripts/check-pusher-graphics.py --views LEFT RIGHT`
+for each row using the saved pre-change flat images as the reference.
+The count covers every RGB byte in 14 separate 1280 × 720 images.
+
+| LEFT | RIGHT | Exit | Different views |
+| --- | --- | --- | --- |
+| Original flat | New flat | 0 | 0/14 |
+| Original flat | New indexed | 0 | 0/14 |
+| Original flat | New culled | 0 | 0/14 |
+| New indexed | New culled | 0 | 0/14 |
+
+The capture logs report 70,734 triangles with 11 materials in each case.
+The filtered fix changes indexed vertex payload from 4,559,232 to
+4,707,552 bytes. Indices remain 848,808 bytes. The flat vertex payload
+is 6,790,464 bytes. No frame-time or general device guarantee follows
+from this test. Keep independent review and the separate Pusher shadow
+acceptance pending.

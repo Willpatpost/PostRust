@@ -623,6 +623,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let stats = renderer.stats();
     assert_eq!(stats.validation_errors, 0, "{:?}", stats.recent_validation);
+    if matches!(args, [flag, _] if flag == "--check") {
+        drop(renderer);
+        rig::filtered_panel(&mut app);
+    }
     Ok(())
 }
 

@@ -12542,3 +12542,45 @@ exited 0 (935 passed, 0 ignored, 14 summaries). These intermediate trees
 belong to the local evidence package. The new three tests are SQLite-only
 on every OS. Preserve result lines and ignored counts. The other platforms
 must verify the same delta in CI.
+
+## M1 filtered quad packing
+
+The diagnostic [baseline](https://github.com/Willpatpost/PostRust/commit/8a7d5f3d4ac0bfd98fa56f3747051a83e3d19c19)
+passed [28/28 hosted jobs](https://github.com/Willpatpost/PostRust/actions/runs/53066199392).
+The separate Apple comparison in the [graphics record](../MVP-PUSHER-INTEGRATION.md#architecture-milestone-m1-graphics-comparison)
+remained open. A new device regression in the existing Night Market
+`--check` route isolates one tapered panel. It uses the same six ordered
+vertices, paving texture, camera, light and extent on both sides. Only
+one material and two triangles reach each fresh renderer. Reflection,
+group culling, shadows and post-processing are off. The second triangle
+has a different UV gradient. Run on the main thread for SDL on macOS.
+
+The four-vertex encoding of ABC, ACD shares the whole diagonal. The
+tapered panel changes color on this configuration even though expansion
+reproduces every vertex bit. Keep C separate for trilinear draws. Both
+triangles still share A. This change preserves the input order and all
+attributes, sampling policy, mip chain and shader. Nearest draws retain
+the four-vertex encoding. The counting and writing passes use the same
+per-material rule, including when the fifth vertex requires 32-bit
+indices. Continue declining a net increase in upload bytes. Arbitrary
+already-indexed imports are outside this conversion.
+
+The cost is 32 additional vertex bytes per filtered pair versus the old
+packing, plus a wider index stream if the vertex count crosses 65,536.
+A single filtered panel uses 160 vertex bytes and 12 index bytes versus
+192 flat bytes. Expanding to the entire flat mesh discards the savings.
+Disabling filtering changes the intended appearance. Relaxing the pixel
+check hides the defect. The observed dependence on index sharing does
+not establish a particular internal Metal or driver implementation.
+
+On Apple M1 using the [M1 setup](../MVP-PUSHER-INTEGRATION.md#m1-checks),
+build with `cargo build --locked -p engine-slice --features test-support --example night_market`
+(exit 0 for both trees below). Copy the executable beside the Vulkan
+libraries and run `"$d/night_market" --check "$d/new-directory"` with a
+fresh destination each time. The local review archive contains the
+source patches against `8a7d5f3d` and the raw command logs.
+
+| Intermediate tree | Device exit | Panel result |
+| --- | --- | --- |
+| `6ba8e14b9566f3f6cca94df5fcb0737663903845` | 101 | 73 differing bytes |
+| `f2cbfae91b80d4ca9a5819143e68f77b017222bf` | 0 | Exact match |
