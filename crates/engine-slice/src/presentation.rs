@@ -14,6 +14,13 @@ pub(crate) struct Presentation<T, S = ShellApp, R = Renderer> {
 }
 
 impl Presentation<()> {
+    pub(crate) fn without_capture(
+        shell: ShellConfig,
+        render: RenderConfig,
+    ) -> Result<Self, String> {
+        Self::open(shell, render, |_| Ok(()))
+    }
+
     /// Free-flight modes capture the pointer before initializing graphics.
     pub(crate) fn captured(shell: ShellConfig, render: RenderConfig) -> Result<Self, String> {
         Self::open(shell, render, |app| {

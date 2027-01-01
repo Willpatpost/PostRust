@@ -5,8 +5,8 @@ use super::{
     pusher_view::Figure, run,
 };
 use engine_animation::gltf_skin::SkinEvalScratch;
-use engine_renderer::{DemoScenePreference, RenderConfig, Renderer, ValidationPreference};
-use engine_shell::{Audio, DriverPreference, ShellApp, ShellConfig};
+use engine_renderer::{DemoScenePreference, RenderConfig, ValidationPreference};
+use engine_shell::{Audio, DriverPreference, ShellConfig};
 use std::{
     io::{self, Write},
     path::Path,
@@ -32,21 +32,20 @@ pub fn check_pusher_room(project: &Path, output: &Path) -> Result<(), String> {
 }
 
 fn render(state: &mut ProjectScreen, output: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let mut app = ShellApp::new(ShellConfig {
+    let shell = ShellConfig {
         title: "PostRust | Pusher check".into(),
         width: 800,
         height: 500,
         target_fps: 60,
         driver: DriverPreference::Real,
-    })?;
-    let mut renderer = Renderer::new(
-        app.window(),
-        RenderConfig {
-            demo_scene: DemoScenePreference::Omitted,
-            validation: ValidationPreference::On,
-            ..Default::default()
-        },
-    )?;
+    };
+    let render = RenderConfig {
+        demo_scene: DemoScenePreference::Omitted,
+        validation: ValidationPreference::On,
+        ..Default::default()
+    };
+    let mut presentation = crate::presentation::Presentation::without_capture(shell, render)?;
+    let (app, renderer, _) = presentation.parts();
     let mut audio = Audio::initialize(app.platform());
     println!("Audio {:?}", audio.status());
     let program = state.composed_program().ok_or("no editor scene")?;

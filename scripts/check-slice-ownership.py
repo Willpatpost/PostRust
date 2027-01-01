@@ -12,13 +12,10 @@ SLICE = ROOT / "crates/engine-slice"
 # Device tests in tests/ deliberately exercise native constructors directly.
 PAIRS = {
     "src/presentation.rs",
-    "src/app/hub/pusher_device.rs",
     "src/census/composition.rs",
     "src/encounter_benchmark.rs",
     "examples/night_market/main.rs",
     "examples/night_market/packing.rs",
-    "src/corner_demo.rs",
-    "src/garage_demo.rs",
 }
 PRODUCT = {
     "src/app.rs", "src/project_cli.rs", "src/physics_replay.rs",

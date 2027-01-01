@@ -966,29 +966,26 @@ pub fn run(
                 .into(),
         );
     }
-    let mut app = ShellApp::new(ShellConfig {
+    let shell = ShellConfig {
         title: "One Corner of the City".into(),
         width: 1280,
         height: 720,
         target_fps: fps.max(1),
         driver: DriverPreference::Real,
-    })?;
-    let mut renderer = Renderer::new(
-        app.window(),
-        RenderConfig {
-            present_mode: present,
-            validation,
-            // P4 S6: the corner content is ATTACHED, not constructed
-            // (the Corner preference is deleted) — the demo authors
-            // its own description through the same public
-            // attach_scene every consumer uses.
-            demo_scene: DemoScenePreference::Omitted,
-            ..Default::default()
-        },
-    )
-    .map_err(|e| e.to_string())?;
-    let scene =
-        crate::corner_scene::attach_corner_scene(&mut renderer).map_err(|e| e.to_string())?;
+    };
+    let render = RenderConfig {
+        present_mode: present,
+        validation,
+        // P4 S6: the corner content is ATTACHED, not constructed
+        // (the Corner preference is deleted) — the demo authors
+        // its own description through the same public
+        // attach_scene every consumer uses.
+        demo_scene: DemoScenePreference::Omitted,
+        ..Default::default()
+    };
+    let mut presentation = crate::presentation::Presentation::without_capture(shell, render)?;
+    let (app, renderer, _) = presentation.parts();
+    let scene = crate::corner_scene::attach_corner_scene(renderer).map_err(|e| e.to_string())?;
     let corner_bounds = crate::corner_scene::corner_bounds();
     debug_assert_eq!(
         scene.material_count, 3,
@@ -1205,8 +1202,8 @@ pub fn run(
     // below is untouched (its series print only when the mode is off).
     if let Some(options) = free_look {
         return run_free_look(
-            &mut app,
-            &mut renderer,
+            app,
+            renderer,
             crowd.as_mut(),
             shadows,
             light,
@@ -1374,7 +1371,7 @@ pub fn run(
         // environment manifest (rig-plan §3's manifest-first
         // discipline).
         if let Some(leg) = capture_leg.as_mut() {
-            leg.drive_frame(&mut renderer, i as u64)?;
+            leg.drive_frame(renderer, i as u64)?;
         }
         // THE CROWD'S TICK (render-then-step): the submission above
         // presented frame i; the crowd advances ONE tick per
