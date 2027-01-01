@@ -55,7 +55,9 @@ The [movement policy](../../crates/engine-slice/src/movement.rs) and
 follow the [application ownership decision](DECISIONS.md#m2-movement-policy).
 M1 physical and independent acceptance remain open. See the
 [scope and verification notes](../MVP-PUSHER-INTEGRATION.md#m2-movement-and-controls)
-before continuing with presentation ownership.
+and the [constructor inventory](../MVP-PUSHER-INTEGRATION.md#m2-presentation-ownership-inventory).
+Preview lighting shares the original bias with corner and garage.
+The next M2 task is shared presentation lifetime for two callers.
 
 ### M0 baseline
 

@@ -908,10 +908,7 @@ fn peak_resident_kib() -> Option<u64> {
 /// under one texel on the ground (the equivalence gate's margins
 /// measure both).
 pub fn demo_bias() -> engine_renderer::shadows::ShadowBias {
-    engine_renderer::shadows::ShadowBias {
-        constant: 0.0015,
-        slope_scale: 0.002,
-    }
+    crate::lighting::SCENE_SHADOW_BIAS
 }
 
 // The four-way union's arg arithmetic: each branch's run() stayed at

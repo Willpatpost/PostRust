@@ -99,6 +99,8 @@ pub mod garage_demo;
 #[cfg(feature = "presentation")]
 pub mod garage_scene;
 pub mod json_string;
+#[cfg(feature = "presentation")]
+mod lighting;
 pub mod math;
 mod movement;
 pub mod npc;

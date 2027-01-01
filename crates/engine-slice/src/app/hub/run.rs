@@ -373,7 +373,7 @@ pub(super) fn preview_lighting(frame: &mut FrameSubmission<'_>, program: &SceneP
     let bounds = preview_bounds(program, frame.layers.world);
     if let Some(scene) = frame.scene.as_mut() {
         scene.shadows = Some(engine_renderer::ShadowFrame {
-            bias: crate::corner_demo::demo_bias(),
+            bias: crate::lighting::SCENE_SHADOW_BIAS,
             bounds,
         });
     }
@@ -1298,7 +1298,10 @@ mod tests {
 
         preview_lighting(&mut frame, &program);
 
-        let bounds = frame.scene.unwrap().shadows.unwrap().bounds;
+        let shadows = frame.scene.unwrap().shadows.unwrap();
+        assert_eq!(shadows.bias.constant.to_bits(), 0.0015_f32.to_bits());
+        assert_eq!(shadows.bias.slope_scale.to_bits(), 0.002_f32.to_bits());
+        let bounds = shadows.bounds;
         assert_eq!(bounds.min, program.bounds.min);
         assert_eq!(
             bounds.max,

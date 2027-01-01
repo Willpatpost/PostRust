@@ -1144,3 +1144,31 @@ three at 30 Hz, six project ticks in both cases, and two ticks for a
 separate player configured at 20 Hz. Use CI's movement, Play, replay,
 checkpoint, street and CLI fixtures to check compatibility. Keep the
 original fingerprint and byte pins. No new runtime result is claimed here.
+
+### M2 presentation ownership inventory
+
+At `02d4c9a9` (tree `f99ad92ca2da54ba981e106c945c5aa4bdc9be59`),
+`git grep -nE '(ShellApp|Renderer)::new[[:alnum:]_]*\(' 02d4c9a9 -- crates/engine-slice/src crates/engine-slice/examples`
+exited 0. The following rows group the direct calls by responsibility.
+Paths are relative to `crates/engine-slice`.
+
+| Route | Owners and constraints |
+| --- | --- |
+| Supported desktop | `src/app/hub/run.rs` owns the shell, renderer and editor loop. Project CLI and headless replay require neither constructor. |
+| Mode-specific loops | `src/{render,player,playable,combat,encounter,corner,garage}_demo.rs` and `src/persist_demo/presentation.rs` each acquire one shell and one renderer. Preserve mode settings and the persistence loop's ownership of its session. |
+| Window and soak | `src/window_demo.rs` has two shell-only paths. Neither needs a renderer. |
+| Measurements | `src/census/composition.rs` and `src/encounter_benchmark.rs` each have one pair. Preserve timing boundaries and measured work. |
+| Device checks | `src/app/hub/pusher_device.rs` and `examples/night_market/packing.rs` each have one pair. Standalone device batteries under `tests/` retain direct native access. |
+| Night Market | `examples/night_market/main.rs` supplies post filters at renderer creation. |
+
+The editor preview, garage and corner share the bias in `src/lighting.rs`.
+The preview test compares the original f32 bit patterns. Scene bounds,
+shader code and physical acceptance criteria stay unchanged.
+
+Linux CI runs `python3 scripts/check-slice-ownership.py` alongside the
+dependency census. It checks presentation dependencies in four Cargo
+configurations, direct demo references in product modules and the named
+constructor sites. The gatehouse behavior replay is a demo fixture. The
+controls test intentionally exercises encounter remapping. Review aliases,
+macros and indirect imports separately. When extracting shared lifetime
+management, update the constructor list in the same reviewed change.
