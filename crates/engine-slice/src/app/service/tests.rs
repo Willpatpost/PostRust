@@ -2602,8 +2602,87 @@ fn the_service_derives_an_isolated_play_instance() {
     assert_eq!(service.object().translation, [1.5, 0.0, -2.0]);
     drop(play);
     assert_eq!(service.document(), &authored, "stopping is dropping");
+    measure_checked_start(&mut service);
     service.close().unwrap();
     remove_scratch_root(&root);
+}
+
+/// Compare checked startup to the legacy translation-only oracle on
+/// supported rooms. All fixture writes and comparisons are outside timing.
+fn measure_checked_start(service: &mut ProjectService) {
+    let art = service
+        .register_asset(
+            AssetKind::StaticMesh,
+            admitted_asset("postrust/test-derivation/1", b"shared"),
+        )
+        .unwrap()
+        .reference;
+    let shared = service
+        .create_definition("Shared".into(), vec![art])
+        .unwrap();
+    let root = service.object().id;
+    let mut ids = Vec::new();
+    for count in [8, 32, 64] {
+        let mut authored = service.document().clone();
+        while ids.len() < count {
+            ids.push(
+                authored
+                    .create(format!("Box {}", ids.len()), [1. / 128., 0., 0.])
+                    .unwrap(),
+            );
+        }
+        for shape in ["siblings", "chain", "shared-definition", "direct-repeat"] {
+            let mut parent = root;
+            for &id in &ids {
+                let mut object = authored
+                    .objects()
+                    .iter()
+                    .find(|o| o.id == id)
+                    .unwrap()
+                    .clone();
+                object.parent = Some(parent);
+                object.definition = (shape == "shared-definition").then_some(shared);
+                object.assets.clear();
+                if shape == "direct-repeat" {
+                    object.assets.push(art);
+                }
+                if shape == "chain" {
+                    parent = id;
+                }
+                authored = authored.with_object(object).unwrap();
+            }
+            let saved = service.append_structural_document(&authored).unwrap();
+            assert!(matches!(saved, AppendOutcome::Accepted { .. }));
+            let baseline = service.derive_saved_play_instance();
+            let derive = || service.derive_saved_play_instance_checked().unwrap();
+            let proxies = |play: &PlaySession| {
+                play.collision_world()
+                    .colliders()
+                    .iter()
+                    .map(|c| (c.min.map(f32::to_bits), c.max.map(f32::to_bits)))
+                    .collect::<Vec<_>>()
+            };
+            let expected = proxies(&baseline);
+            let warm = derive();
+            assert_eq!(proxies(&warm), expected);
+            assert_eq!(warm.dynamics_state(), baseline.dynamics_state());
+            assert_eq!(warm.readout(), baseline.readout());
+            let (calls, bytes, _) = crate::test_allocations::measure(1, derive);
+            let mut samples = [0; 101];
+            for sample in &mut samples {
+                let start = std::time::Instant::now();
+                let session = derive();
+                *sample = start.elapsed().as_nanos();
+                assert_eq!(proxies(&session), expected);
+            }
+            samples.sort_unstable();
+            println!(
+                "PLAY_START shape={shape} children={count} samples=101 median_ns={} p99_ns={} allocations={calls} bytes={bytes}",
+                samples[50], samples[99]
+            );
+            assert_eq!(service.document().encode(), authored.encode());
+        }
+    }
 }
 
 /// D2 (g): reopen-and-walk is the interruption recovery. An

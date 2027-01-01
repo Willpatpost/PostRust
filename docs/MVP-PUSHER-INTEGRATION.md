@@ -1197,3 +1197,25 @@ resources to direct device tests. Callers must release the renderer before
 the window. The composition run retains the scoped owner. Standalone
 Night Market and native integration tests continue to construct their own
 devices. The source census is a review aid for direct calls.
+
+### M2 checked Play derivation
+
+The [startup decision](engineering-excellence/DECISIONS.md#m2-checked-play-startup)
+covers selection, transforms, asset provenance, collision admission and
+the checked viewport snapshot. Refusals return to the editor. The tests
+for unchecked legacy sessions continue to exercise their fallback path.
+
+The service isolation battery emits `PLAY_START` rows for 8, 32 and 64
+children. Compare siblings with a chain of the same size, then compare a
+shared visual definition with repeated direct references to one visual
+asset. These art cases measure classification without disk reads for
+collider verification. Each row collects 101 checked starts after warmup,
+reports median and p99 nanoseconds, and counts allocations and requested
+bytes in a separate start. Writes, result comparison and session drop
+are outside the timer. Collider coordinates are compared by bit pattern
+to the legacy translation-only derivation.
+
+To collect results within the resource controls above, use
+`cargo test --locked -p engine-slice --lib the_service_derives_an_isolated_play_instance -- --nocapture`.
+Retain the tree, output and exit status. Results are pending. Do not
+introduce a transform cache without evidence from the depth comparison.
