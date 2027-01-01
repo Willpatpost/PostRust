@@ -3880,6 +3880,60 @@ fn an_asset_bearing_campaign_backs_up_carries_and_restores_its_art() {
         }
         set
     };
+    // Restoring only carries the manifest's files. Verification must
+    // therefore work without opening any adjacent SQLite state.
+    {
+        let set = copy_set("isolated-audit");
+        for suffix in ["-wal", "-shm", "-journal"] {
+            std::fs::create_dir(set.join(format!("store.db{suffix}"))).unwrap();
+        }
+        let summary = verify_backup(&set).expect("verification isolates SQLite sidecars");
+        assert_eq!(summary.head, verify_backup(&backup).unwrap().head);
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let path = set.join(format!("store.db{suffix}"));
+            assert_eq!(std::fs::read_dir(path).unwrap().count(), 0);
+        }
+    }
+    // Even identical bytes from another set cannot make an incomplete
+    // archive portable. Exercise each possible redirection separately.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        for entry in [
+            PathBuf::from("MANIFEST"),
+            PathBuf::from("store.db"),
+            PathBuf::from("journal.t1"),
+            PathBuf::from("assets"),
+            PathBuf::from("assets").join(shared.hex()),
+        ] {
+            let set = copy_set(&format!(
+                "link-{}",
+                entry.file_name().unwrap().to_string_lossy()
+            ));
+            let link = set.join(&entry);
+            if link.is_dir() {
+                std::fs::remove_dir_all(&link).unwrap();
+            } else {
+                std::fs::remove_file(&link).unwrap();
+            }
+            symlink(backup.join(&entry).canonicalize().unwrap(), &link).unwrap();
+            assert!(
+                matches!(verify_backup(&set), Err(BackupError::Layout { .. })),
+                "{entry:?}"
+            );
+            if entry == Path::new("MANIFEST") {
+                assert!(matches!(
+                    read_asset_inventory(&set),
+                    Err(BackupError::Layout { .. })
+                ));
+                assert!(matches!(
+                    read_bound_provenance(&set),
+                    Err(BackupError::Layout { .. })
+                ));
+            }
+            assert!(std::fs::read_link(&link).is_ok());
+        }
+    }
     // A MISSING payload: an incomplete set.
     {
         let set = copy_set("fa11-missing");

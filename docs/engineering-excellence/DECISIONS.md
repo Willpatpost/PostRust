@@ -12606,3 +12606,22 @@ the assets directory after publishing its entries, including when it
 predates the restore. Flush the database and journal parents separately.
 A cleanup failure must report the affected path alongside the original
 failure. Cleanup after a refusal has no crash durability guarantee.
+
+### M1 backup isolation
+
+Verify the chain, installed binding, journal and retained inventory on the
+same disposable database and journal used for recovery. Opening SQLite in
+the archive can consult adjacent WAL state that restore never carries.
+Rejecting every archive with sidecars would also reject otherwise usable
+copies with unrelated files. Ignore adjacent SQLite files and verify only
+the captured pair. This moves the scratch copy ahead of database audit,
+so an invalid database can consume temporary disk space before rejection.
+The manifest size and recorded journal length are checked before copying.
+
+Require regular files for the manifest, database, journal and listed
+payloads. Refuse a redirected assets directory, symlinked entries and
+Windows reparse points. Keep the chosen backup root and its contents
+stable throughout verification and restore. Checking directory entries
+cannot prevent concurrent path replacement. Existing manifest versions
+and the separate verification and restore rules for historical pair-only
+sets remain unchanged.

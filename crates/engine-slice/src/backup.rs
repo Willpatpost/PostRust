@@ -42,11 +42,10 @@
 //!   whole-file read produced — the tool's last O(file) resident
 //!   allocation, retired).
 //! * **Usable only after verification**: [`verify_backup`] re-reads
-//!   the manifest, re-validates the captured chain (the actual
-//!   canonical-chain validation, read-only), re-hashes the journal,
-//!   RE-SCANS it (the last committed transaction and the byte length
-//!   must match the binding), and then RESTORES the pair into an
-//!   isolated scratch directory and runs the real B4 recovery
+//!   the manifest and copies the pair into an isolated scratch
+//!   directory. There it validates the chain, hashes and re-scans the
+//!   journal (including last committed transaction and byte length),
+//!   checks the asset inventory and runs the real B4 recovery
 //!   ([`SessionCrossing::recover_at`]) over it. A set is never
 //!   reported usable before that succeeds. The readback establishes
 //!   USABILITY (logical coherence on this machine) — never
@@ -1549,6 +1548,49 @@ thread_local! {
     };
 }
 
+fn is_redirected(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT includes directory junctions.
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.is_symlink()
+    }
+}
+
+// A portable set must supply each artifact itself. Check the assets
+// directory separately, since symlink_metadata only inspects the leaf.
+fn captured_entry(path: &Path) -> Result<fs::Metadata, BackupError> {
+    let metadata = fs::symlink_metadata(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            BackupError::Incomplete {
+                detail: format!("missing backup entry {}", path.display()),
+            }
+        } else {
+            io_err("inspect the backup entry", path, e)
+        }
+    })?;
+    if is_redirected(&metadata) {
+        return Err(BackupError::Layout {
+            detail: format!("redirected backup entry {}", path.display()),
+        });
+    }
+    Ok(metadata)
+}
+
+fn captured_file(path: &Path) -> Result<fs::Metadata, BackupError> {
+    let metadata = captured_entry(path)?;
+    if !metadata.is_file() {
+        return Err(BackupError::Incomplete {
+            detail: format!("expected a regular backup file at {}", path.display()),
+        });
+    }
+    Ok(metadata)
+}
+
 /// (FA-15) The bounded manifest read — the metadata-first refusal
 /// and the capped stream, the [`engine_persist::journal`] reader's
 /// own discipline at the manifest's derived bound: the stat refuses
@@ -1570,8 +1612,7 @@ fn read_manifest_bytes(manifest_path: &Path) -> Result<Vec<u8>, BackupError> {
             manifest_path.display()
         ),
     };
-    let metadata =
-        fs::metadata(manifest_path).map_err(|e| io_err("stat the manifest", manifest_path, e))?;
+    let metadata = captured_file(manifest_path)?;
     if metadata.len() > MANIFEST_MAX_FILE_BYTES {
         return Err(oversize(metadata.len()));
     }
@@ -1827,7 +1868,7 @@ fn hash_asset_file(path: &Path) -> Result<(Hash, u64), std::io::Error> {
 /// the ordinary recovery, and a manifest that contradicts the
 /// captured database's binding state is refused as incoherent.
 pub fn verify_backup(backup_dir: &Path) -> Result<ChainSummary, BackupError> {
-    Ok(verify_set(backup_dir)?.0)
+    Ok(verify_set(backup_dir, false)?.0)
 }
 
 /// (PERSIST-02) The verification core: the full
@@ -1835,210 +1876,17 @@ pub fn verify_backup(backup_dir: &Path) -> Result<ChainSummary, BackupError> {
 /// alongside the summary so the explicit restore ([`restore_backup`])
 /// reuses the SAME verified bindings (provenance, campaign, the
 /// logical root) without a second decode-and-trust.
-fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError> {
+fn verify_set(backup_dir: &Path, restoring: bool) -> Result<(ChainSummary, Manifest), BackupError> {
     let manifest_path = backup_dir.join(MANIFEST_FILE);
-    if !manifest_path.is_file() {
-        return Err(BackupError::Incomplete {
-            detail: format!(
-                "no manifest at {} — the capture never completed (the manifest is written last)",
-                manifest_path.display()
-            ),
-        });
-    }
     let bytes = read_manifest_bytes(&manifest_path)?;
     let manifest = decode_manifest(&bytes)?;
     let backup_db = backup_dir.join(BACKUP_DB);
-    if !backup_db.is_file() {
-        return Err(BackupError::Incomplete {
-            detail: "the captured database is absent".to_owned(),
-        });
-    }
     let backup_journal = backup_dir.join(BACKUP_JOURNAL);
-    if !backup_journal.is_file() {
-        return Err(BackupError::Incomplete {
-            detail: "the captured journal is absent".to_owned(),
-        });
-    }
-    // The bindings: the actual chain validation and the journal hash.
-    let mut audit = SqliteMedium::open_read_only(&backup_db).map_err(BackupError::Medium)?;
-    let summary = audit.validate().map_err(BackupError::Medium)?;
-    drop(audit);
-    if summary.head != manifest.head || summary.records != manifest.records {
+    captured_file(&backup_db)?;
+    if captured_file(&backup_journal)?.len() != manifest.journal_bytes {
         return Err(BackupError::Incoherent {
-            detail: format!(
-                "the captured chain (head {}, {} records) does not match the manifest \
-                 (head {}, {} records) — a tampered database or a mixed-time pairing",
-                summary.head, summary.records, manifest.head, manifest.records
-            ),
+            detail: "the captured journal length differs from the manifest".to_owned(),
         });
-    }
-    // (PERSIST-02) THE BINDING-STATE CROSS-CHECK: the manifest's
-    // bound claim must equal the captured database's actual
-    // canonical-binding state — the detection that selects the
-    // scanner and the recovery posture. A version-3 manifest over a
-    // bound database is a mixed-time pairing (no legitimate such set
-    // exists: the pre-PERSIST-02 tool always refused a bound capture
-    // at the legacy scanner); a version-4 manifest whose provenance
-    // disagrees with the installed binding is a foreign or
-    // mixed-time pairing; a version-4 manifest over a legacy
-    // database has no provenance to validate against.
-    let detected = detect_bound_binding(&backup_db)?;
-    match (&manifest.bound, &detected) {
-        (None, None) => {}
-        (Some(provenance), Some(detected)) => {
-            if provenance.founding != detected.founding
-                || provenance.root_id != detected.root_id
-                || !engine_persist::reclaim::JournalRootBinding::equivalent_location_descriptors(
-                    &provenance.logical_root,
-                    &detected.location,
-                )
-            {
-                return Err(BackupError::Incoherent {
-                    detail: "the manifest's bound provenance does not match the captured \
-                             database's installed journal-root binding — a foreign or \
-                             mixed-time pairing"
-                        .to_owned(),
-                });
-            }
-        }
-        (Some(_), None) => {
-            return Err(BackupError::Incoherent {
-                detail: "the manifest claims a bound campaign but the captured database \
-                         holds no journal-root binding — a mixed-time pairing"
-                    .to_owned(),
-            });
-        }
-        (None, Some(_)) => {
-            return Err(BackupError::Incoherent {
-                detail: "the captured database holds a canonical journal-root binding the \
-                         legacy (version-3) manifest does not describe — a bound set captured \
-                         through a tool that could not verify it, or a mixed-time pairing"
-                    .to_owned(),
-            });
-        }
-    }
-    // The bindings: the actual chain validation and the journal hash
-    // (CA-18: streamed through one bounded buffer — the same digest
-    // the whole-file read produced, never the file-sized Vec).
-    let (journal_sha256, journal_bytes) =
-        engine_persist::journal::hash_journal_file(&backup_journal).map_err(|error| {
-            BackupError::Incoherent {
-                detail: error.to_string(),
-            }
-        })?;
-    if journal_sha256 != manifest.journal_sha256 {
-        return Err(BackupError::Incoherent {
-            detail: "the captured journal does not hash to the manifest's binding \
-                     — a tampered journal or a mixed-time pairing"
-                .to_owned(),
-        });
-    }
-    // The complete §6.2 bindings (the review corrective): the journal
-    // RE-SCAN — the last committed transaction and the byte length
-    // must match the manifest's binding (a parse of the actual
-    // journal, not just its hash). (PERSIST-02) The scanner is the
-    // one the detected binding selected — the identity-checked bound
-    // scan for a bound set (a legacy, foreign, or corrupt bound
-    // header refuses here), the ordinary legacy scan otherwise.
-    if scan_last_committed(&backup_journal, detected.as_ref())? != manifest.last_committed_tx {
-        return Err(BackupError::Incoherent {
-            detail: "the captured journal's last committed transaction does not \
-                     match the manifest's binding — a tampered journal"
-                .to_owned(),
-        });
-    }
-    if journal_bytes != manifest.journal_bytes {
-        return Err(BackupError::Incoherent {
-            detail: "the captured journal's length does not match the manifest's \
-                     binding — a tampered journal"
-                .to_owned(),
-        });
-    }
-    // The boundary evidence: the capture path always records the
-    // enforced offline boundary — a hand-crafted manifest without it
-    // is refused (the set was not captured through the discipline).
-    if !manifest.checkpointed || !manifest.journal_locked || !manifest.head_stable {
-        return Err(BackupError::ManifestCorrupt {
-            detail: "the manifest's boundary evidence is absent — the set was not \
-                     captured through the offline boundary discipline"
-                .to_owned(),
-        });
-    }
-    // (FA-11) THE ASSET COMPLETENESS ORACLE: a version-5 set's
-    // inventory must EQUAL the inventory re-derived from the
-    // captured database (the same enumeration the capture ran —
-    // head-bound, scope-tagged, canonically ordered), and every
-    // payload must verify FROM THE BACKUP ALONE (present, within
-    // the asset store's own bound, exactly the recorded length,
-    // hashing to the identity the scene recorded). A missing
-    // payload is an incomplete set; a truncated, substituted, or
-    // unexpected reference is an incoherent one — both actionable,
-    // before any caller trusts the recovered project.
-    if let Some(assets) = &manifest.assets {
-        let inventory = referenced_assets_in_captured_db(&backup_db).map_err(|detail| {
-            BackupError::Incoherent {
-                detail: format!(
-                    "the captured database's referenced-asset inventory does not read: {detail}"
-                ),
-            }
-        })?;
-        if inventory.head != Some(manifest.head) {
-            return Err(BackupError::Incoherent {
-                detail: "the manifest's asset inventory binds a different chain head than \
-                         the set's — a mixed-time pairing"
-                    .to_owned(),
-            });
-        }
-        if inventory.scope != assets.scope
-            || inventory.references.len() != assets.references.len()
-            || inventory
-                .references
-                .iter()
-                .zip(&assets.references)
-                .any(|(expected, recorded)| {
-                    expected.hash != recorded.identity || expected.kind != recorded.kind
-                })
-        {
-            return Err(BackupError::Incoherent {
-                detail: "the manifest's asset inventory does not match the captured \
-                         database's referenced assets — a tampered manifest or a \
-                         mixed-time pairing"
-                    .to_owned(),
-            });
-        }
-        for reference in &assets.references {
-            let payload = backup_dir.join(ASSETS_DIR).join(reference.identity.hex());
-            let metadata = fs::metadata(&payload).map_err(|e| {
-                if e.kind() == std::io::ErrorKind::NotFound {
-                    BackupError::Incomplete {
-                        detail: format!(
-                            "the captured asset {} is absent from the set",
-                            reference.identity
-                        ),
-                    }
-                } else {
-                    io_err("stat the captured asset", &payload, e)
-                }
-            })?;
-            if metadata.len() != reference.length {
-                return Err(BackupError::Incoherent {
-                    detail: format!(
-                        "the captured asset {} is {} bytes — the manifest binds {} \
-                         (a truncated or substituted payload)",
-                        reference.identity,
-                        metadata.len(),
-                        reference.length
-                    ),
-                });
-            }
-            let (observed, hashed) = hash_asset_file(&payload)
-                .map_err(|e| io_err("hash the captured asset", &payload, e))?;
-            if observed != reference.identity || hashed != reference.length {
-                return Err(BackupError::Asset(AssetError::Corrupt {
-                    hash: reference.identity,
-                }));
-            }
-        }
     }
     // The restoration: an isolated scratch environment (never the
     // source, never a live campaign directory) and the real B4
@@ -2111,7 +1959,7 @@ fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError
             }
         }
     };
-    let restoration = (|| -> Result<(), BackupError> {
+    let restoration = (|| -> Result<ChainSummary, BackupError> {
         let scratch_db = scratch.join(BACKUP_DB);
         let scratch_journal = scratch.join(BACKUP_JOURNAL);
         // (ITEM 6, the Windows CI corrective) The scratch copies are
@@ -2132,6 +1980,16 @@ fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError
             .map_err(|e| io_err("claim the scratch journal", &scratch_journal, e))?;
         copy_into_synced(&backup_journal, &mut scratch_journal_file)
             .map_err(|e| io_err("restore the journal into the scratch", &scratch_journal, e))?;
+        drop((scratch_database, scratch_journal_file));
+        // Audit the same pair recovery will open. A SQLite connection
+        // beside the archive could see an unrelated WAL or create sidecars.
+        let summary = verify_captured_pair(
+            backup_dir,
+            &scratch_db,
+            &scratch_journal,
+            &manifest,
+            restoring,
+        )?;
         // (PERSIST-02) The recovery posture the detected binding
         // selected: a LEGACY set through the ordinary recovery
         // (unchanged — the scratch pair is exactly the shape it
@@ -2168,11 +2026,203 @@ fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError
                 drop(crossing);
             }
         }
-        Ok(())
+        Ok(summary)
     })();
     let _ = fs::remove_dir_all(&scratch);
-    restoration?;
-    Ok((summary, manifest))
+    Ok((restoration?, manifest))
+}
+
+fn verify_captured_pair(
+    backup_dir: &Path,
+    db: &Path,
+    journal: &Path,
+    manifest: &Manifest,
+    restoring: bool,
+) -> Result<ChainSummary, BackupError> {
+    // The bindings: the actual chain validation and the journal hash.
+    let mut audit = SqliteMedium::open_read_only(db).map_err(BackupError::Medium)?;
+    let summary = audit.validate().map_err(BackupError::Medium)?;
+    drop(audit);
+    if summary.head != manifest.head || summary.records != manifest.records {
+        return Err(BackupError::Incoherent {
+            detail: format!(
+                "the captured chain (head {}, {} records) does not match the manifest \
+                 (head {}, {} records) — a tampered database or a mixed-time pairing",
+                summary.head, summary.records, manifest.head, manifest.records
+            ),
+        });
+    }
+    // (PERSIST-02) THE BINDING-STATE CROSS-CHECK: the manifest's
+    // bound claim must equal the captured database's actual
+    // canonical-binding state — the detection that selects the
+    // scanner and the recovery posture. A version-3 manifest over a
+    // bound database is a mixed-time pairing (no legitimate such set
+    // exists: the pre-PERSIST-02 tool always refused a bound capture
+    // at the legacy scanner); a version-4 manifest whose provenance
+    // disagrees with the installed binding is a foreign or
+    // mixed-time pairing; a version-4 manifest over a legacy
+    // database has no provenance to validate against.
+    let detected = detect_bound_binding(db)?;
+    match (&manifest.bound, &detected) {
+        (None, None) => {}
+        (Some(provenance), Some(detected)) => {
+            if provenance.founding != detected.founding
+                || provenance.root_id != detected.root_id
+                || !engine_persist::reclaim::JournalRootBinding::equivalent_location_descriptors(
+                    &provenance.logical_root,
+                    &detected.location,
+                )
+            {
+                return Err(BackupError::Incoherent {
+                    detail: "the manifest's bound provenance does not match the captured \
+                             database's installed journal-root binding — a foreign or \
+                             mixed-time pairing"
+                        .to_owned(),
+                });
+            }
+        }
+        (Some(_), None) => {
+            return Err(BackupError::Incoherent {
+                detail: "the manifest claims a bound campaign but the captured database \
+                         holds no journal-root binding — a mixed-time pairing"
+                    .to_owned(),
+            });
+        }
+        (None, Some(_)) => {
+            return Err(BackupError::Incoherent {
+                detail: "the captured database holds a canonical journal-root binding the \
+                         legacy (version-3) manifest does not describe — a bound set captured \
+                         through a tool that could not verify it, or a mixed-time pairing"
+                    .to_owned(),
+            });
+        }
+    }
+    // The bindings: the actual chain validation and the journal hash
+    // (CA-18: streamed through one bounded buffer — the same digest
+    // the whole-file read produced, never the file-sized Vec).
+    let (journal_sha256, journal_bytes) = engine_persist::journal::hash_journal_file(journal)
+        .map_err(|error| BackupError::Incoherent {
+            detail: error.to_string(),
+        })?;
+    if journal_sha256 != manifest.journal_sha256 {
+        return Err(BackupError::Incoherent {
+            detail: "the captured journal does not hash to the manifest's binding \
+                     — a tampered journal or a mixed-time pairing"
+                .to_owned(),
+        });
+    }
+    // The complete §6.2 bindings (the review corrective): the journal
+    // RE-SCAN — the last committed transaction and the byte length
+    // must match the manifest's binding (a parse of the actual
+    // journal, not just its hash). (PERSIST-02) The scanner is the
+    // one the detected binding selected — the identity-checked bound
+    // scan for a bound set (a legacy, foreign, or corrupt bound
+    // header refuses here), the ordinary legacy scan otherwise.
+    if scan_last_committed(journal, detected.as_ref())? != manifest.last_committed_tx {
+        return Err(BackupError::Incoherent {
+            detail: "the captured journal's last committed transaction does not \
+                     match the manifest's binding — a tampered journal"
+                .to_owned(),
+        });
+    }
+    if journal_bytes != manifest.journal_bytes {
+        return Err(BackupError::Incoherent {
+            detail: "the captured journal's length does not match the manifest's \
+                     binding — a tampered journal"
+                .to_owned(),
+        });
+    }
+    // The boundary evidence: the capture path always records the
+    // enforced offline boundary — a hand-crafted manifest without it
+    // is refused (the set was not captured through the discipline).
+    if !manifest.checkpointed || !manifest.journal_locked || !manifest.head_stable {
+        return Err(BackupError::ManifestCorrupt {
+            detail: "the manifest's boundary evidence is absent — the set was not \
+                     captured through the offline boundary discipline"
+                .to_owned(),
+        });
+    }
+    // (FA-11) THE ASSET COMPLETENESS ORACLE: a version-5 set's
+    // inventory must EQUAL the inventory re-derived from the
+    // captured database (the same enumeration the capture ran —
+    // head-bound, scope-tagged, canonically ordered), and every
+    // payload must verify FROM THE BACKUP ALONE (present, within
+    // the asset store's own bound, exactly the recorded length,
+    // hashing to the identity the scene recorded). A missing
+    // payload is an incomplete set; a truncated, substituted, or
+    // unexpected reference is an incoherent one — both actionable,
+    // before any caller trusts the recovered project.
+    if let Some(assets) = &manifest.assets {
+        let inventory =
+            referenced_assets_in_captured_db(db).map_err(|detail| BackupError::Incoherent {
+                detail: format!(
+                    "the captured database's referenced-asset inventory does not read: {detail}"
+                ),
+            })?;
+        if inventory.head != Some(manifest.head) {
+            return Err(BackupError::Incoherent {
+                detail: "the manifest's asset inventory binds a different chain head than \
+                         the set's — a mixed-time pairing"
+                    .to_owned(),
+            });
+        }
+        if inventory.scope != assets.scope
+            || inventory.references.len() != assets.references.len()
+            || inventory
+                .references
+                .iter()
+                .zip(&assets.references)
+                .any(|(expected, recorded)| {
+                    expected.hash != recorded.identity || expected.kind != recorded.kind
+                })
+        {
+            return Err(BackupError::Incoherent {
+                detail: "the manifest's asset inventory does not match the captured \
+                         database's referenced assets — a tampered manifest or a \
+                         mixed-time pairing"
+                    .to_owned(),
+            });
+        }
+        let dir = backup_dir.join(ASSETS_DIR);
+        if !captured_entry(&dir)?.is_dir() {
+            return Err(BackupError::Incomplete {
+                detail: format!("expected an assets directory at {}", dir.display()),
+            });
+        }
+        for reference in &assets.references {
+            let payload = dir.join(reference.identity.hex());
+            let metadata = captured_file(&payload)?;
+            if metadata.len() != reference.length {
+                return Err(BackupError::Incoherent {
+                    detail: format!(
+                        "the captured asset {} is {} bytes — the manifest binds {} \
+                         (a truncated or substituted payload)",
+                        reference.identity,
+                        metadata.len(),
+                        reference.length
+                    ),
+                });
+            }
+            let (observed, hashed) = hash_asset_file(&payload)
+                .map_err(|e| io_err("hash the captured asset", &payload, e))?;
+            if observed != reference.identity || hashed != reference.length {
+                return Err(BackupError::Asset(AssetError::Corrupt {
+                    hash: reference.identity,
+                }));
+            }
+        }
+    } else if restoring {
+        // Historical pair-only sets can verify without art. Installing
+        // such a project still requires every referenced asset.
+        let inventory =
+            referenced_assets_in_captured_db(db).map_err(|detail| BackupError::Incoherent {
+                detail: format!("cannot read the captured asset inventory: {detail}"),
+            })?;
+        if let Some(first) = inventory.references.first() {
+            return Err(BackupError::Asset(AssetError::Missing { hash: first.hash }));
+        }
+    }
+    Ok(summary)
 }
 
 /// (PERSIST-02) Reads a set's bound provenance from its manifest —
@@ -2187,14 +2237,6 @@ fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError
 /// binding and proves the pair recoverable).
 pub fn read_bound_provenance(backup_dir: &Path) -> Result<Option<BoundSetProvenance>, BackupError> {
     let manifest_path = backup_dir.join(MANIFEST_FILE);
-    if !manifest_path.is_file() {
-        return Err(BackupError::Incomplete {
-            detail: format!(
-                "no manifest at {} — the capture never completed (the manifest is written last)",
-                manifest_path.display()
-            ),
-        });
-    }
     let bytes = read_manifest_bytes(&manifest_path)?;
     Ok(decode_manifest(&bytes)?.bound)
 }
@@ -2227,14 +2269,6 @@ pub fn read_asset_inventory(
     backup_dir: &Path,
 ) -> Result<Option<CapturedAssetInventory>, BackupError> {
     let manifest_path = backup_dir.join(MANIFEST_FILE);
-    if !manifest_path.is_file() {
-        return Err(BackupError::Incomplete {
-            detail: format!(
-                "no manifest at {} — the capture never completed (the manifest is written last)",
-                manifest_path.display()
-            ),
-        });
-    }
     let bytes = read_manifest_bytes(&manifest_path)?;
     Ok(decode_manifest(&bytes)?
         .assets
@@ -2295,32 +2329,8 @@ pub fn restore_backup(
     // (0) The set must be USABLE first — the full verification,
     // including the isolated scratch recovery. Its decoded manifest
     // (the verified provenance) authorizes the destination below.
-    let (_summary, manifest) = verify_set(backup_dir)?;
-    // (FA-11) THE EXPLICIT COMPLETENESS SEMANTICS: a version-3/4
-    // manifest predates asset capture — its set carries the pair
-    // only. A restore of such a set whose captured database
-    // references assets refuses TYPED (`AssetError::Missing`, the
-    // first referenced identity named) BEFORE any output is
-    // created: the caller never receives a recovered project whose
-    // art is silently absent. A set whose captured database
-    // references nothing restores as the pair it is.
-    let asset_section = match &manifest.assets {
-        None => {
-            let inventory = referenced_assets_in_captured_db(&backup_dir.join(BACKUP_DB)).map_err(
-                |detail| BackupError::Incoherent {
-                    detail: format!(
-                        "the captured database's referenced-asset inventory does not \
-                             read: {detail}"
-                    ),
-                },
-            )?;
-            if let Some(first) = inventory.references.first() {
-                return Err(BackupError::Asset(AssetError::Missing { hash: first.hash }));
-            }
-            None
-        }
-        Some(assets) => Some(assets),
-    };
+    let (_summary, manifest) = verify_set(backup_dir, true)?;
+    let asset_section = manifest.assets.as_ref();
     // (1) THE AUTHORIZED DESTINATION — decided BEFORE any output is
     // created. A bound set's one authorized root is its logical
     // bound root; anything else is the unsupported rebind, refused
@@ -2505,15 +2515,7 @@ pub fn restore_backup(
 fn require_restore_directory(dir: &Path) -> Result<(), BackupError> {
     let metadata =
         fs::symlink_metadata(dir).map_err(|e| io_err("inspect the assets destination", dir, e))?;
-    #[cfg(windows)]
-    let redirected = {
-        use std::os::windows::fs::MetadataExt;
-        // FILE_ATTRIBUTE_REPARSE_POINT includes directory junctions.
-        metadata.file_attributes() & 0x400 != 0
-    };
-    #[cfg(not(windows))]
-    let redirected = metadata.is_symlink();
-    if !metadata.is_dir() || redirected {
+    if !metadata.is_dir() || is_redirected(&metadata) {
         return Err(BackupError::Layout {
             detail: format!(
                 "the assets destination {} must be a directory inside the project, without redirection",
