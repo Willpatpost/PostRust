@@ -12672,3 +12672,22 @@ campaign fails there is no session to finalize the collector, so the
 launch path closes it immediately and appends any evidence failure to
 the campaign error. The empty-collection case covers a clean close and
 an injected flush refusal. Execution remains with CI.
+
+## M2 checked Play startup
+
+Resolve the selected ID before composing its position. Checked Play takes
+one source of local transforms for both admission and child-first world
+composition. The editor supplies working and pending edits, while saved
+queries supply durable values. Only the existing working-position API
+overrides the moving body's final world position. A failed composition
+cannot substitute a local position. Keep the child-first additions in
+their existing order because reusing a parent's pre-summed position
+would change floating-point association.
+
+Build both collision views in `PlayRoom` before starting a driver or
+allocating a dynamics body. Check bounds and spawn clearance against
+the player world, then move it into the session. Rebuilding a second
+world after validation could let admission and simulation disagree.
+Unchecked public derivations retain their existing behavior. The invalid
+pose battery also targets a missing selection, an out-of-bounds moving
+box and a selected child whose composed position overflows.

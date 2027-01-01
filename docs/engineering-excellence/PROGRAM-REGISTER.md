@@ -61,6 +61,9 @@ Preview lighting shares the original bias with corner and garage.
 covers the [migrated production modes](../MVP-PUSHER-INTEGRATION.md#m2-presentation-migration).
 The public census tuple remains available to device tests. CI and native
 device results remain separate from the source inventory.
+[Checked Play startup](DECISIONS.md#m2-checked-play-startup) now resolves
+editor and saved poses through the same admission path and checks the
+collision world before creating the runtime. Execution evidence is pending.
 
 ### M0 baseline
 

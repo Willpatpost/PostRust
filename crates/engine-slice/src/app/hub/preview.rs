@@ -162,19 +162,22 @@ impl ProjectScreen {
     /// held working triple, stashed pending triple, or durable triple. Every
     /// ancestor is visited independently by checked derivation, so no matrix
     /// composition or full-TRS claim is implied.
-    pub(super) fn current_transform(&self, id: u64) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
-        let object = self.service.object_with(id)?;
-        if id == self.edit.held() {
-            return Some((
+    pub(super) fn current_transform(
+        &self,
+        object: &crate::app::SceneObject,
+    ) -> ([f32; 3], [f32; 3], [f32; 3]) {
+        if object.id == self.edit.held() {
+            return (
                 self.edit.translation(),
                 self.edit.rotation(),
                 self.edit.scale(),
-            ));
+            );
         }
-        if let Some((translation, rotation, scale)) = self.edit.pending_entry(id) {
-            return Some((translation, rotation, scale));
-        }
-        Some((object.translation, object.rotation, object.scale))
+        self.edit.pending_entry(object.id).unwrap_or((
+            object.translation,
+            object.rotation,
+            object.scale,
+        ))
     }
 
     /// Return the object to attach to, or None for a store-only repair.

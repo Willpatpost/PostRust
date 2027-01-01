@@ -1177,15 +1177,11 @@ impl Hub {
         // room that plays, hierarchy included). A checked refusal names
         // the correction and leaves the authoring state and any prior
         // session untouched.
-        let pose = state
-            .current_translation(state.edit.held())
-            .unwrap_or_else(|| state.edit.translation());
-        match state.service.derive_scene_play_checked(
-            state.edit.held(),
-            pose,
-            |id| state.current_translation(id),
-            |id| state.current_transform(id),
-        ) {
+        match state
+            .service
+            .derive_scene_play_checked(state.edit.held(), None, |object| {
+                state.current_transform(object)
+            }) {
             Ok(play) => {
                 state.play = Some(play.into_live_preview());
                 self.error = None;

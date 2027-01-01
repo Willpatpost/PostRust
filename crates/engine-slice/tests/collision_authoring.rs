@@ -326,6 +326,19 @@ fn non_finite_and_out_of_bounds_poses_refuse_without_mutation() {
         .create_object("Outside".to_owned(), [9.0, 0.0, 0.0])
         .unwrap();
     let outside_before = outside.document().encode();
+    // Selection is checked before other room defects. A stale ID must
+    // never cause the first box to be substituted as the moving body.
+    let missing = object + 1;
+    let error = refusal(outside.derive_saved_play_for_object(missing));
+    assert!(
+        error.contains(&format!("no object with ID {missing}")),
+        "{error}"
+    );
+    let selected = refusal(outside.derive_saved_play_for_object(object));
+    assert!(
+        selected.contains(&format!("object {object} lies outside")),
+        "{selected}"
+    );
     let error = refusal(outside.derive_saved_play_instance_checked());
     assert!(error.contains("outside"), "{error}");
     assert!(error.contains(&object.to_string()), "{error}");
@@ -350,6 +363,13 @@ fn non_finite_and_out_of_bounds_poses_refuse_without_mutation() {
     overflow.save_document(&edited).unwrap();
 
     let overflow_before = overflow.document().encode();
+    let selected = refusal(overflow.derive_saved_play_for_object(child));
+    assert!(
+        selected.contains(&format!(
+            "object {child} has a non-finite composed Play position"
+        )),
+        "{selected}"
+    );
     let error = refusal(overflow.derive_saved_play_instance_checked());
     assert!(error.contains("non-finite"), "{error}");
     assert!(error.contains(&child.to_string()), "{error}");

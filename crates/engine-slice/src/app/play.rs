@@ -507,6 +507,34 @@ pub struct PlayReadout {
     pub player: PlayerState,
 }
 
+/// The two collision views before either simulation starts. Checked
+/// callers inspect the very world that will move into the player driver.
+pub(super) struct PlayRoom {
+    static_room: CollisionWorld,
+    world: CollisionWorld,
+    crate_translation: [f32; 3],
+}
+
+impl PlayRoom {
+    pub(super) fn new(crate_translation: [f32; 3], boxes: impl Iterator<Item = [f32; 3]>) -> Self {
+        let static_room = boxes.fold(room_static_world(), |room, pose| {
+            room.with_collider(authored_box(pose))
+        });
+        let mut world = static_room.clone();
+        world.set_moving_box(authored_box(crate_translation));
+        Self {
+            static_room,
+            world,
+            crate_translation,
+        }
+    }
+
+    #[cfg(feature = "sqlite")]
+    pub(super) fn player_world(&self) -> &CollisionWorld {
+        &self.world
+    }
+}
+
 /// The runtime instance: the player driver over the DERIVED room
 /// world, the DYNAMIC crate's dynamics world, the play phase and the
 /// pending step request. Created by [`PlaySession::start`]; dropped
@@ -555,19 +583,15 @@ impl PlaySession {
         crate_translation: [f32; 3],
         boxes: impl Iterator<Item = [f32; 3]>,
     ) -> Self {
-        Self::with_spawn(crate_translation, boxes, PLAYER_SPAWN_FEET)
+        Self::from_room(PlayRoom::new(crate_translation, boxes), PLAYER_SPAWN_FEET)
     }
 
-    pub(super) fn with_spawn(
-        crate_translation: [f32; 3],
-        boxes: impl Iterator<Item = [f32; 3]>,
-        spawn: [f32; 3],
-    ) -> Self {
-        let static_room = boxes.fold(room_static_world(), |room, pose| {
-            room.with_collider(authored_box(pose))
-        });
-        let mut world = static_room.clone();
-        world.set_moving_box(authored_box(crate_translation));
+    pub(super) fn from_room(room: PlayRoom, spawn: [f32; 3]) -> Self {
+        let PlayRoom {
+            static_room,
+            world,
+            crate_translation,
+        } = room;
         let driver = PlayerDriver::new(
             PlayerState::spawn(spawn),
             player_config(),
