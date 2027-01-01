@@ -8,12 +8,10 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 SLICE = ROOT / "crates/engine-slice"
 
-# Keep exceptions visible as presentation lifetime moves into one owner.
-# Device tests in tests/ deliberately exercise native constructors directly.
+# All production acquisition lives in presentation.rs. The standalone
+# Night Market example and direct native device tests have their own scope.
 PAIRS = {
     "src/presentation.rs",
-    "src/census/composition.rs",
-    "src/encounter_benchmark.rs",
     "examples/night_market/main.rs",
     "examples/night_market/packing.rs",
 }
@@ -26,7 +24,6 @@ PRODUCT = {
 
 def check_sources():
     expected = {path: Counter(ShellApp=1, Renderer=1) for path in PAIRS}
-    expected["src/window_demo.rs"] = Counter(ShellApp=2)
     constructors = re.compile(r"\b(ShellApp|Renderer)\s*::\s*new\w*\s*\(")
     for folder in ("src", "examples"):
         for file in sorted((SLICE / folder).rglob("*.rs")):

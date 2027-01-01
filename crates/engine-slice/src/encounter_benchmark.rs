@@ -760,22 +760,20 @@ fn measure(
 }
 
 pub fn run() -> Result<(), String> {
-    let mut app = ShellApp::new(ShellConfig {
+    let shell = ShellConfig {
         title: "Encounter presentation benchmark".into(),
         width: EXTENT.0,
         height: EXTENT.1,
         target_fps: 60,
         driver: DriverPreference::Real,
-    })?;
-    let mut renderer = Renderer::new(
-        app.window(),
-        RenderConfig {
-            present_mode: PresentModePreference::Immediate,
-            validation: ValidationPreference::Off,
-            ..RenderConfig::default()
-        },
-    )
-    .map_err(|e| e.to_string())?;
+    };
+    let render = RenderConfig {
+        present_mode: PresentModePreference::Immediate,
+        validation: ValidationPreference::Off,
+        ..RenderConfig::default()
+    };
+    let mut presentation = crate::presentation::Presentation::without_capture(shell, render)?;
+    let (app, renderer, _) = presentation.parts();
     renderer.set_overlay_enabled(false);
     let stats = renderer.stats();
     if stats.extent != EXTENT {
@@ -815,8 +813,8 @@ pub fn run() -> Result<(), String> {
             // Counterbalance order across workloads and cameras to reduce
             // systematic warm-clock bias.
             let integrated_first = (camera_index + index) % 2 == 1;
-            let first = measure(&mut app, &mut renderer, workload, camera, integrated_first)?;
-            let second = measure(&mut app, &mut renderer, workload, camera, !integrated_first)?;
+            let first = measure(app, renderer, workload, camera, integrated_first)?;
+            let second = measure(app, renderer, workload, camera, !integrated_first)?;
             if first != second {
                 return Err(format!(
                     "paired simulation mismatch in {camera:?} {workload:?}: {first:?} vs {second:?}"

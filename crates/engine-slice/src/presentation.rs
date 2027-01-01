@@ -4,6 +4,11 @@
 use engine_renderer::{RenderConfig, Renderer, RendererError};
 use engine_shell::{ShellApp, ShellConfig};
 
+/// Shell-only window and soak modes stop at this acquisition step.
+pub(crate) fn open_window(config: ShellConfig) -> Result<ShellApp, String> {
+    ShellApp::new(config)
+}
+
 /// Fields drop in declaration order. Renderer teardown waits for GPU work
 /// and destroys the surface while the window is alive. Mode resources
 /// (including audio callbacks) also finish before the SDL owner goes away.
@@ -14,6 +19,12 @@ pub(crate) struct Presentation<T, S = ShellApp, R = Renderer> {
 }
 
 impl Presentation<()> {
+    /// Compatibility boundary for the existing public census helper.
+    /// Its callers take responsibility for dropping the renderer first.
+    pub(crate) fn into_census_pair(self) -> (ShellApp, Renderer) {
+        (self.shell, self.renderer)
+    }
+
     pub(crate) fn without_capture(
         shell: ShellConfig,
         render: RenderConfig,
@@ -45,7 +56,7 @@ impl<T> Presentation<T> {
         prepare: impl FnOnce(&mut ShellApp) -> Result<T, String>,
         renderer_error: impl FnOnce(RendererError) -> String,
     ) -> Result<Self, String> {
-        acquire(ShellApp::new(shell), prepare, |app| {
+        acquire(open_window(shell), prepare, |app| {
             Renderer::new(app.window(), render).map_err(renderer_error)
         })
     }

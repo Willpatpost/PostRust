@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use engine_shell::{
     DriverPreference, IntervalRetention, Keycode, Level, LoopControl, MouseButton, RunSummary,
-    ShellApp, ShellConfig, resident_set_kib,
+    ShellConfig, resident_set_kib,
 };
 
 /// Runs the Stage 1 shell window. With `dummy`, uses SDL's dummy driver
@@ -29,7 +29,7 @@ pub fn run_window_demo(dummy: bool, frame_limit: Option<u64>) -> Result<(), Stri
         target_fps: 60,
         driver,
     };
-    let mut app = ShellApp::new(config)?;
+    let mut app = crate::presentation::open_window(config)?;
     app.set_diag_level(Level::Info);
     let version = engine_shell::linked_sdl_version();
     if dummy {
@@ -112,7 +112,7 @@ pub fn run_soak(seconds: u64, real: bool) -> Result<(), String> {
         target_fps: 60,
         driver,
     };
-    let mut app = ShellApp::new(config)?;
+    let mut app = crate::presentation::open_window(config)?;
     // R05, the exact-benchmark separation: the soak is a MEASUREMENT
     // route — its p50/p95/p99 are benchmark reports, which must be
     // whole-run exact percentiles (the measurement discipline: exact

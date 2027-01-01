@@ -1172,3 +1172,28 @@ constructor sites. The gatehouse behavior replay is a demo fixture. The
 controls test intentionally exercises encounter remapping. Review aliases,
 macros and indirect imports separately. When extracting shared lifetime
 management, update the constructor list in the same reviewed change.
+
+### M2 presentation migration
+
+The inventory above describes the pre-migration baseline. Production
+window and renderer construction now lives in
+[`presentation.rs`](../crates/engine-slice/src/presentation.rs).
+Window and soak runs stop after shell creation. The desktop and each
+graphical mode still choose their own settings and drive their own loops.
+The [lifetime decision](engineering-excellence/DECISIONS.md#m2-presentation-lifetime)
+records the shutdown order and error contract.
+
+| Startup path | Behavior to verify in CI |
+| --- | --- |
+| Hub and Pusher check | No initial relative capture. A failed loop still closes the project. The room check keeps validation on. |
+| Render and graphical persistence | Capture before renderer startup. The evidence collector starts after the renderer and before campaign open. |
+| Player and gatehouse | Load bindings before capture. Only the player includes the original demo geometry. |
+| Combat and encounter | Prepare controls and audio before creating graphics. Missing audio keeps the silent status. |
+| Corner and garage | Attach authored content after renderer creation. Corner free-look retains its own capture decision. |
+| Benchmark and census | Create outside timed loops. Keep requested extents, validation, warmups and measurement order. |
+
+The public `corner_renderer_at` census helper still transfers both owned
+resources to direct device tests. Callers must release the renderer before
+the window. The composition run retains the scoped owner. Standalone
+Night Market and native integration tests continue to construct their own
+devices. The source census is a review aid for direct calls.

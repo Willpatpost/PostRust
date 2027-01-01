@@ -58,8 +58,9 @@ M1 physical and independent acceptance remain open. See the
 and the [constructor inventory](../MVP-PUSHER-INTEGRATION.md#m2-presentation-ownership-inventory).
 Preview lighting shares the original bias with corner and garage.
 [Shared presentation lifetime](DECISIONS.md#m2-presentation-lifetime)
-starts with the hub and render demo. The constructor census tracks
-remaining callers as they migrate.
+covers the [migrated production modes](../MVP-PUSHER-INTEGRATION.md#m2-presentation-migration).
+The public census tuple remains available to device tests. CI and native
+device results remain separate from the source inventory.
 
 ### M0 baseline
 
