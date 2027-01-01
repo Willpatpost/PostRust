@@ -8,7 +8,7 @@ use super::{
 };
 use crate::app::{
     play::PlaySession,
-    scene::{AssetKind, AssetRef, PlayCollisionRole, play_collision_role, triples_bit_identical},
+    scene::{AssetKind, AssetRef, PlayCollisionRole, triples_bit_identical},
     viewport,
 };
 use engine_persist::hash::{Hash, hash_object};
@@ -313,7 +313,7 @@ pub(super) fn push_play_crate(
         if object.id == body {
             continue;
         }
-        let role = play_collision_role(state.service.document(), object, body);
+        let role = object.play_assets(state.service.document()).role(body);
         if matches!(role, Ok(PlayCollisionRole::StaticBox) | Err(_))
             && let Some(pose) = state.current_translation(object.id)
         {

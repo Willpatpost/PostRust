@@ -1,8 +1,8 @@
 //! Instance-local collision assignments and the one playable skin.
 //! The asset table carries the explicit choice through save and backup.
 use super::{
-    AssetKind, AssetRef, PlayGeometry, ProjectService, SceneObject, ServiceError, ServiceResult,
-    play::RoomGoal,
+    AssetKind, AssetRef, PlayGeometry, ProjectService, ServiceError, ServiceResult, play::RoomGoal,
+    scene::PlayAssets,
 };
 use crate::admitted_skin::{check_pusher_mesh, decode_skin_source, pusher_mesh, pusher_skeleton};
 use engine_animation::gltf_skin::{PoseBlock, SkinAsset, SkinEvalScratch};
@@ -21,19 +21,29 @@ fn collider(geometry: PlayGeometry) -> ServiceResult<Vec<u8>> {
     Ok(encoded.into_bytes())
 }
 
+fn check_collider_identity(id: u64, reference: &AssetRef, expected: &[u8]) -> ServiceResult<()> {
+    if reference.hash != engine_persist::hash::hash_object(expected) {
+        return Err(format!("object {id} has an incompatible collider").into());
+    }
+    Ok(())
+}
+
 impl ProjectService {
     /// Assign the explicit player controller or a static unit box to art.
     /// No collision is inferred from triangle geometry.
     pub fn assign_collider(&mut self, id: u64) -> ServiceResult<()> {
         self.ensure_writable()?;
         let object = self.object_with(id).ok_or("unknown collider target")?;
-        let geometry = object.play_geometry(self.document());
+        let assets = object.play_assets(self.document());
+        let geometry = assets.geometry;
         let bytes = collider(geometry)?;
         if geometry == PlayGeometry::SkinnedMesh {
             self.require_single_player(id)?;
         }
-        self.check_art(object)?;
-        self.check_collider_identity(object, &bytes)?;
+        self.check_art(&assets)?;
+        if let Some(reference) = assets.instance_collider()? {
+            check_collider_identity(id, reference, &bytes)?;
+        }
         // Registration verifies an existing file or republishes a missing
         // one. Only an identical reference can take the repair path.
         let reference = self
@@ -61,7 +71,9 @@ impl ProjectService {
             return Err("import the Pusher onto an independent box without other artwork".into());
         }
         self.require_single_player(id)?;
-        self.check_collider_identity(object, &collider(PlayGeometry::SkinnedMesh)?)?;
+        if let Some(reference) = object.play_assets(self.document()).instance_collider()? {
+            check_collider_identity(id, reference, &collider(PlayGeometry::SkinnedMesh)?)?;
+        }
         let reference = self
             .register_asset(AssetKind::SkinnedMesh, bytes)
             .map_err(|e| e.to_string())?
@@ -80,59 +92,25 @@ impl ProjectService {
         Ok(())
     }
 
-    fn check_collider_identity(
+    /// A collider must belong to the instance, match the effective
+    /// geometry and have the expected bytes in the project's store.
+    pub(super) fn checked_player_skin(
         &self,
-        object: &SceneObject,
-        expected: &[u8],
-    ) -> ServiceResult<Option<AssetRef>> {
-        if object
-            .definition
-            .and_then(|id| self.definition_with(id))
-            .is_some_and(|d| d.assets.iter().any(|r| r.kind == AssetKind::Collider))
-        {
-            return Err("assign colliders directly to instances".into());
-        }
-        let mut refs = object
-            .assets
-            .iter()
-            .filter(|r| r.kind == AssetKind::Collider);
-        let Some(reference) = refs.next() else {
+        assets: &PlayAssets<'_>,
+    ) -> ServiceResult<Option<SkinAsset>> {
+        let Some(reference) = assets.instance_collider()? else {
             return Ok(None);
         };
-        if refs.next().is_some() || reference.hash != engine_persist::hash::hash_object(expected) {
-            return Err(format!("object {} has an incompatible collider", object.id).into());
+        let bytes = collider(assets.geometry)?;
+        check_collider_identity(assets.object.id, reference, &bytes)?;
+        if self.read_asset(reference).map_err(|e| e.to_string())? != bytes {
+            return Err(format!("object {} has an incompatible collider", assets.object.id).into());
         }
-        Ok(Some(*reference))
+        self.check_art(assets)
     }
 
-    pub(super) fn verify_collider(&self, object: &SceneObject) -> ServiceResult<()> {
-        let bytes = collider(object.play_geometry(self.document()))?;
-        let reference = self
-            .check_collider_identity(object, &bytes)?
-            .ok_or("missing collider")?;
-        if self.read_asset(&reference).map_err(|e| e.to_string())? != bytes {
-            return Err(format!("object {} has an incompatible collider", object.id).into());
-        }
-        Ok(())
-    }
-
-    pub(super) fn check_art(&self, object: &SceneObject) -> ServiceResult<Option<SkinAsset>> {
-        let shared = object
-            .definition
-            .and_then(|id| self.document().definition_with(id));
-        let mut mesh = None;
-        for r in object
-            .assets
-            .iter()
-            .chain(shared.into_iter().flat_map(|d| &d.assets))
-        {
-            if matches!(r.kind, AssetKind::StaticMesh | AssetKind::SkinnedMesh)
-                && mesh.replace(r).is_some_and(|other| other != r)
-            {
-                return Err("a collider requires exactly one mesh".into());
-            }
-        }
-        let reference = mesh.ok_or("missing artwork")?;
+    fn check_art(&self, assets: &PlayAssets<'_>) -> ServiceResult<Option<SkinAsset>> {
+        let reference = assets.mesh()?;
         if reference.kind == AssetKind::StaticMesh {
             self.verify_asset(reference).map_err(|e| e.to_string())?;
             return Ok(None);

@@ -642,52 +642,114 @@ impl SceneObject {
     /// Include inherited assets. A skin overrides any static mesh, while
     /// textures alone leave a box eligible for selection.
     pub fn play_geometry(&self, document: &SceneDocument) -> PlayGeometry {
+        self.play_assets(document).geometry
+    }
+
+    /// Collect facts once, deferring refusals until their original stage
+    /// (role, local transform, collider identity, then artwork).
+    pub(super) fn play_assets<'a>(&'a self, document: &'a SceneDocument) -> PlayAssets<'a> {
         let shared = self.definition.and_then(|id| document.definition_with(id));
-        let mut geometry = PlayGeometry::Box;
-        for asset in self
-            .assets
-            .iter()
-            .chain(shared.into_iter().flat_map(|row| &row.assets))
-        {
-            match asset.kind {
-                AssetKind::SkinnedMesh => return PlayGeometry::SkinnedMesh,
-                AssetKind::StaticMesh => geometry = PlayGeometry::StaticMesh,
-                AssetKind::CookedTexture | AssetKind::Collider => {}
+        let mut assets = PlayAssets {
+            object: self,
+            geometry: PlayGeometry::Box,
+            mesh: None,
+            conflicting_mesh: false,
+            collider: None,
+            duplicate_collider: false,
+            inherited_collider: false,
+        };
+        for (inherited, refs) in [
+            (false, self.assets.as_slice()),
+            (true, shared.map_or(&[][..], |d| d.assets.as_slice())),
+        ] {
+            for reference in refs {
+                match reference.kind {
+                    AssetKind::SkinnedMesh | AssetKind::StaticMesh => {
+                        if reference.kind == AssetKind::SkinnedMesh {
+                            assets.geometry = PlayGeometry::SkinnedMesh;
+                        } else if assets.geometry == PlayGeometry::Box {
+                            assets.geometry = PlayGeometry::StaticMesh;
+                        }
+                        if assets
+                            .mesh
+                            .replace(reference)
+                            .is_some_and(|old| old != reference)
+                        {
+                            assets.conflicting_mesh = true;
+                        }
+                    }
+                    AssetKind::Collider if inherited => assets.inherited_collider = true,
+                    AssetKind::Collider => {
+                        if assets.collider.replace(reference).is_some() {
+                            assets.duplicate_collider = true;
+                        }
+                    }
+                    AssetKind::CookedTexture => {}
+                }
             }
         }
-        geometry
+        assets
     }
 }
 
-/// The selected box stays dynamic. Art participates only through an
-/// explicit collider, which checked startup validates against the store.
-pub(in crate::app) fn play_collision_role(
-    document: &SceneDocument,
-    object: &SceneObject,
-    held: u64,
-) -> Result<PlayCollisionRole, String> {
-    if object.assets.iter().any(|r| r.kind == AssetKind::Collider) {
-        if object.id == held {
-            return Err("select the crate before Play, not the artwork".into());
+pub(super) struct PlayAssets<'a> {
+    pub(super) object: &'a SceneObject,
+    pub(super) geometry: PlayGeometry,
+    mesh: Option<&'a AssetRef>,
+    conflicting_mesh: bool,
+    collider: Option<&'a AssetRef>,
+    duplicate_collider: bool,
+    inherited_collider: bool,
+}
+
+impl PlayAssets<'_> {
+    pub(super) fn mesh(&self) -> Result<&AssetRef, &'static str> {
+        if self.conflicting_mesh {
+            return Err("a collider requires exactly one mesh");
         }
-        return match object.play_geometry(document) {
-            PlayGeometry::SkinnedMesh => Ok(PlayCollisionRole::Player),
-            PlayGeometry::StaticMesh => Ok(PlayCollisionRole::StaticBox),
-            PlayGeometry::Box => Err("collider requires artwork".into()),
-        };
+        self.mesh.ok_or("missing artwork")
     }
-    match object.play_geometry(document) {
-        PlayGeometry::SkinnedMesh => Err(format!(
-            "object {} ({}) uses SkinnedMesh, which has no authored collision shape; assign a player collider or detach it from the Play scene",
-            object.id, object.name
-        )),
-        PlayGeometry::StaticMesh if object.id == held => Err(format!(
-            "object {} ({}) is a StaticMesh with no authored collision shape; select an assetless box object before Play",
-            object.id, object.name
-        )),
-        PlayGeometry::StaticMesh => Ok(PlayCollisionRole::VisualOnly),
-        PlayGeometry::Box if object.id == held => Ok(PlayCollisionRole::DynamicBox),
-        PlayGeometry::Box => Ok(PlayCollisionRole::StaticBox),
+
+    pub(super) fn instance_collider(&self) -> Result<Option<&AssetRef>, String> {
+        if self.inherited_collider {
+            return Err("assign colliders directly to instances".into());
+        }
+        if self.duplicate_collider {
+            return Err(format!(
+                "object {} has an incompatible collider",
+                self.object.id
+            ));
+        }
+        Ok(self.collider)
+    }
+
+    /// Only a direct collider participates in role selection. The
+    /// instance check separately refuses any inherited collider.
+    pub(super) fn role(&self, held: u64) -> Result<PlayCollisionRole, String> {
+        let object = self.object;
+        if self.collider.is_some() {
+            if object.id == held {
+                return Err("select the crate before Play, not the artwork".into());
+            }
+            return match self.geometry {
+                PlayGeometry::SkinnedMesh => Ok(PlayCollisionRole::Player),
+                PlayGeometry::StaticMesh => Ok(PlayCollisionRole::StaticBox),
+                PlayGeometry::Box => Err("collider requires artwork".into()),
+            };
+        }
+        match self.geometry {
+            PlayGeometry::SkinnedMesh => Err(format!(
+                "object {} ({}) uses SkinnedMesh, which has no authored collision shape; assign a player collider or detach it from the Play scene",
+                object.id, object.name
+            )),
+            PlayGeometry::StaticMesh if object.id == held => Err(format!(
+                "object {} ({}) is a StaticMesh with no authored collision shape; select an assetless box object before Play",
+                object.id, object.name
+            )),
+            PlayGeometry::StaticMesh => Ok(PlayCollisionRole::VisualOnly),
+            PlayGeometry::Box if object.id == held => Ok(PlayCollisionRole::DynamicBox),
+            PlayGeometry::Box => Ok(PlayCollisionRole::StaticBox),
+        }
     }
 }
 

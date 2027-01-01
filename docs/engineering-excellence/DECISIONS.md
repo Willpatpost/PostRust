@@ -12702,3 +12702,12 @@ checkpoint restores lack authored IDs and keep their fallback behavior.
 The visual mesh case now distinguishes a frozen session from a fresh
 start after an edit. The existing warmed viewport battery compares
 vertices and counts allocations.
+
+`SceneObject::play_assets` reads instance and definition references
+together. It keeps geometry, mesh ambiguity and collider provenance
+separate so the first refusal still follows the original order. Checked
+startup resolves the role and validates the local transform before
+checking the instance collider and its artwork. Assignment also rejects
+an inherited collider. The mesh-role case copies a real assignment into
+a definition and checks both refusals, unchanged bytes and recovery by
+detaching that definition.

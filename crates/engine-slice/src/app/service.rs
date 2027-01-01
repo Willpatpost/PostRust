@@ -867,34 +867,16 @@ impl ProjectService {
         let mut actor = None;
         let mut spawn = super::play::PLAYER_SPAWN_FEET;
         for object in self.objects() {
-            let role = scene::play_collision_role(self.document(), object, held)
-                .map_err(ServiceError::Refusal)?;
+            let assets = object.play_assets(self.document());
+            let role = assets.role(held).map_err(ServiceError::Refusal)?;
             scene::validate_play_translation_only(object, local(object))
                 .map_err(ServiceError::Refusal)?;
-            if object
-                .definition
-                .and_then(|id| self.document().definition_with(id))
-                .is_some_and(|d| {
-                    d.assets
-                        .iter()
-                        .any(|r| r.kind == scene::AssetKind::Collider)
-                })
-            {
-                return Err("assign colliders directly to instances".into());
-            }
-            if object
-                .assets
-                .iter()
-                .any(|r| r.kind == scene::AssetKind::Collider)
-            {
-                self.verify_collider(object)?;
-                if let Some(skin) = self.check_art(object)? {
-                    if actor.is_some() {
-                        return Err("only one player collider is supported".into());
-                    }
-                    spawn = pose(object.id).ok_or("invalid player position")?;
-                    actor = Some(Box::new(super::pusher::Pusher::new(skin, spawn)?));
+            if let Some(skin) = self.checked_player_skin(&assets)? {
+                if actor.is_some() {
+                    return Err("only one player collider is supported".into());
                 }
+                spawn = pose(object.id).ok_or("invalid player position")?;
+                actor = Some(Box::new(super::pusher::Pusher::new(skin, spawn)?));
             }
             if object.id == held || role != scene::PlayCollisionRole::StaticBox {
                 continue;
