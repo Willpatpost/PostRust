@@ -560,9 +560,9 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 || snapshot.window_minimized
             {
                 play.clear_pending_input();
-                crate::player_demo::MappedInput::default()
+                crate::player_controls::MappedInput::default()
             } else {
-                crate::player_demo::map_intent(&snapshot, app.is_held(Keycode::LShift))
+                crate::player_controls::map_intent(&snapshot, app.is_held(Keycode::LShift))
             };
             if mapped.toggle_camera {
                 play.toggle_camera();

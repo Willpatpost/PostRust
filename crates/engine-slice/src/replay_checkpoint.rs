@@ -86,7 +86,7 @@ use engine_core::MoveIntent;
 use engine_core::sha256;
 
 use crate::app::play::PlaySession;
-use crate::player_demo::DEMO_TICK_HZ;
+use crate::movement::MOVEMENT_HZ;
 use crate::replay_report::{
     REPORT_FORMAT_VERSION, Report, Verdict, dynamics_digest, load_and_admit,
 };
@@ -532,7 +532,7 @@ pub fn session_checkpoint_bytes(session: &PlaySession, tick: u64) -> Vec<u8> {
     encoder.write_str(CHECKPOINT_DOMAIN);
     encoder.write_u32(CHECKPOINT_FORMAT_VERSION);
     encoder.write_u64(tick);
-    encoder.write_u32(DEMO_TICK_HZ);
+    encoder.write_u32(MOVEMENT_HZ);
     session.write_checkpoint_sections(&mut encoder);
     encoder.into_bytes()
 }
@@ -892,10 +892,10 @@ fn restore_checkpoint(
     let cadence = decoder
         .read_u32()
         .map_err(|error| malformed(error.to_string()))?;
-    if cadence != DEMO_TICK_HZ {
+    if cadence != MOVEMENT_HZ {
         return Err(CheckpointRefusal::Cadence {
             reported: cadence,
-            expected: DEMO_TICK_HZ,
+            expected: MOVEMENT_HZ,
         });
     }
     // The two sections ride #278's settled one-crate boundary (the
@@ -904,7 +904,7 @@ fn restore_checkpoint(
     // driver's own fail-closed restore; both error surfaces carry
     // their typed detail through the Display into the refusal's
     // reason.
-    let session = PlaySession::restore_checkpoint_sections(&mut decoder, DEMO_TICK_HZ)
+    let session = PlaySession::restore_checkpoint_sections(&mut decoder, MOVEMENT_HZ)
         .map_err(|error| malformed(error.to_string()))?;
     decoder
         .finish()
@@ -1945,7 +1945,7 @@ mod tests {
             refusal,
             CheckpointRefusal::Cadence {
                 reported: 100,
-                expected: DEMO_TICK_HZ
+                expected: MOVEMENT_HZ
             }
         );
 
@@ -2111,7 +2111,7 @@ mod tests {
     fn splice_empty_dynamics(bytes: &[u8]) -> Vec<u8> {
         let offsets = wire_offsets(bytes);
         let blob_len = offsets.driver_start - 64;
-        let player = crate::player_demo::demo_player_config();
+        let player = crate::movement::player_config();
         let empty_world = DynamicsWorld::new(DynamicsConfig {
             gravity: player.gravity,
             terminal_fall: player.terminal_fall,

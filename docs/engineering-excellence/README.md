@@ -11,6 +11,7 @@ also preserves the historical setup and orchestration instructions.
 
 | Question | Record |
 | --- | --- |
+| What moved into shared application policy in M2? | [Application behavior and remaining work](PROGRAM-REGISTER.md#m2-application-behavior) |
 | Which M1 tests cover Play, SQLite, backup and the GPU? | [Implementation and open gates](PROGRAM-REGISTER.md#m1-implementation-and-remaining-gates) |
 | How does journal creation handle contention or an abandoned gate? | [Bootstrap and recovery](DECISIONS.md#persist-race-creation-gate-and-manual-recovery) and [resource limits for reproduction](../MVP-PUSHER-INTEGRATION.md#resource-limits) |
 | How do I play the Pusher room and reproduce the M1 checks? | [Controls, replay and the M1 acceptance hold](../MVP-PUSHER-INTEGRATION.md#9-play-the-pusher-room) |

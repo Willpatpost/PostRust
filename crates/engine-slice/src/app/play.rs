@@ -132,7 +132,7 @@ use engine_core::{
     player_box,
 };
 
-use crate::player_demo::{DEMO_TICK_HZ, demo_player_config};
+use crate::movement::{MOVEMENT_HZ, player_config};
 
 /// The room's three solid walls as colliders, from
 /// `assets/reference-room/layout.json`'s `static_boxes` (layout
@@ -212,7 +212,7 @@ impl RoomGoal {
 /// push moves it at the player's pace and a release slides it
 /// μ·g ≈ 10 m/s² to rest. The layout's crate entry carries geometry
 /// only; the material is this seam's authored constant (the same
-/// class as `demo_player_config`'s authored physics).
+/// class as `player_config`'s authored physics).
 const CRATE_MASS: f32 = 30.0;
 const CRATE_RESTITUTION: f32 = 0.0;
 const CRATE_FRICTION: f32 = 0.4;
@@ -221,7 +221,7 @@ const CRATE_FRICTION: f32 = 0.4;
 /// values — the room's ONE gravity (the player and the crate fall
 /// at the same rate; the drift gate below pins the equality).
 fn room_dynamics_config() -> DynamicsConfig {
-    let player = demo_player_config();
+    let player = player_config();
     DynamicsConfig {
         gravity: player.gravity,
         terminal_fall: player.terminal_fall,
@@ -570,9 +570,9 @@ impl PlaySession {
         world.set_moving_box(authored_box(crate_translation));
         let driver = PlayerDriver::new(
             PlayerState::spawn(spawn),
-            demo_player_config(),
+            player_config(),
             world,
-            DEMO_TICK_HZ,
+            MOVEMENT_HZ,
         );
         let mut dynamics = DynamicsWorld::new(room_dynamics_config());
         let admitted = dynamics.add_body(&crate_body_spec(crate_translation));
@@ -622,7 +622,7 @@ impl PlaySession {
             max,
             velocity: [walking[0], state.velocity[1], walking[2]],
         };
-        dynamics.step(static_room, &[pusher], 1.0 / (DEMO_TICK_HZ as f32));
+        dynamics.step(static_room, &[pusher], 1.0 / (MOVEMENT_HZ as f32));
         let (min, max) = session_crate(dynamics).bounds();
         StaticCollider { min, max }
     }
@@ -836,8 +836,7 @@ impl PlaySession {
         self.driver.state().camera_mode == CameraMode::ThirdPerson
     }
 
-    /// The player configuration (the proxy's dimensions — the
-    /// engine's own player machinery values, the demos' config).
+    /// The session's movement configuration also sizes the player proxy.
     pub fn config(&self) -> engine_core::PlayerConfig {
         *self.driver.config()
     }
@@ -1053,14 +1052,9 @@ impl PlaySession {
         let dynamics = DynamicsWorld::decode(&mut dynamics_decoder, room_dynamics_config())?;
         let body = admitted_restored_state(&dynamics)?;
         let world = player_world_with_crate(&static_room, body);
-        let driver = PlayerDriver::restore_replay_checkpoint(
-            decoder,
-            demo_player_config(),
-            tick_hz,
-            8,
-            world,
-        )
-        .map_err(RestoreDynamicsError::Decode)?;
+        let driver =
+            PlayerDriver::restore_replay_checkpoint(decoder, player_config(), tick_hz, 8, world)
+                .map_err(RestoreDynamicsError::Decode)?;
         Ok(PlaySession {
             #[cfg(feature = "sqlite")]
             pusher: None,
@@ -1105,7 +1099,7 @@ pub(crate) fn expected_scripted_continuation(
     for tick in 0..ticks {
         let intent = intent_at(tick)?;
         let (tick_yaw, tick_pitch) =
-            engine_core::scripted_look_state(yaw, pitch, &demo_player_config(), 1, |_| intent);
+            engine_core::scripted_look_state(yaw, pitch, &player_config(), 1, |_| intent);
         yaw = tick_yaw;
         pitch = tick_pitch;
     }
@@ -1560,7 +1554,7 @@ mod tests {
         session.pause();
         assert_eq!(session.step(forward()), StepGesture::Advanced);
         let after = session.readout().player.position;
-        let expected = config.walk_speed / (DEMO_TICK_HZ as f32);
+        let expected = config.walk_speed / (MOVEMENT_HZ as f32);
         assert!(
             (before[2] - after[2] - expected).abs() < 1e-4,
             "one stepped tick walks exactly one tick's distance ({} vs \
@@ -1649,7 +1643,7 @@ mod tests {
     #[test]
     fn the_room_dynamics_config_matches_the_player_configuration() {
         let session = PlaySession::start([0.0, 0.0, 0.0]);
-        let player = demo_player_config();
+        let player = player_config();
         let dynamics = session.dynamics().config();
         assert_eq!(dynamics.gravity, player.gravity);
         assert_eq!(dynamics.terminal_fall, player.terminal_fall);
@@ -1874,7 +1868,7 @@ mod tests {
             session.frame(frame_ns(TICK_PERIOD_NS), MoveIntent::default());
             let after = session.crate_translation()[2];
             let v_post = session.dynamics().bodies()[0].velocity()[2];
-            let expected = before + v_post * (1.0 / DEMO_TICK_HZ as f32);
+            let expected = before + v_post * (1.0 / MOVEMENT_HZ as f32);
             assert!(
                 (after - expected).abs() < 1e-6,
                 "step {step}: the slide is exactly the post-solve \

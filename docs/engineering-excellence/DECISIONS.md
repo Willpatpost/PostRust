@@ -12625,3 +12625,17 @@ stable throughout verification and restore. Checking directory entries
 cannot prevent concurrent path replacement. Existing manifest versions
 and the separate verification and restore rules for historical pair-only
 sets remain unchanged.
+
+## M2 movement policy
+
+Use a private slice module for the 60 Hz movement step, player tuning
+and look scale. Keeping the defaults in a demo would let a demo change
+alter saved Play and replay. Putting them in core would make one game's
+tuning an engine default. The slice already selects both movement and
+campaign policy and can build the movement module without SDL.
+
+Keep snapshot mapping in the presentation-only controls module and
+re-export the established names through `player_demo`. The hub maps
+its canonical keys directly. Demo startup remapping remains opt-in at
+its callers. Street and gatehouse each set their own step height. The
+10 Hz default campaign clock remains independently configurable.

@@ -55,7 +55,7 @@ use engine_core::{
     CollisionWorld, MoveIntent, PlayerConfig, PlayerDriver, PlayerState, StaticCollider, TraceEntry,
 };
 
-use crate::player_demo::{DEMO_TICK_HZ, demo_player_config};
+use crate::movement::{MOVEMENT_HZ, player_config};
 
 // ---- the street layout (the single source of truth) ----
 
@@ -222,15 +222,12 @@ pub fn street_static_colliders() -> Vec<StaticCollider> {
     colliders
 }
 
-/// The street's PLAYER CONFIG: the demo's authored physics with ONE
-/// documented divergence — the step height is the curb's climb (the
-/// 0.12 m curb plus margin: the C2-P1 step mechanic's purpose). A
-/// zero step height would wall the player at the curb; the demo's own
-/// default keeps ITS frozen traces untouched, this street's does not.
+/// The street uses the shared movement tuning with enough step height
+/// to climb the 0.12 m curb plus a small margin.
 pub fn street_player_config() -> PlayerConfig {
     PlayerConfig {
         step_height: CURB_HEIGHT + 0.03,
-        ..demo_player_config()
+        ..player_config()
     }
 }
 
@@ -427,7 +424,7 @@ impl StreetPlaySession {
                 PlayerState::spawn(STREET_SPAWN),
                 street_player_config(),
                 street_collision_world(),
-                DEMO_TICK_HZ,
+                MOVEMENT_HZ,
             ),
         }
     }

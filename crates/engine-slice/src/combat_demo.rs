@@ -558,7 +558,7 @@ impl CombatDemo {
             PlayerState::spawn(PLAYER_SPAWN),
             playable_player_config(),
             arena_world(),
-            crate::player_demo::DEMO_TICK_HZ,
+            crate::movement::MOVEMENT_HZ,
         );
         CombatDemo {
             driver,
@@ -1134,7 +1134,7 @@ impl CombatDemo {
             PlayerState::spawn(PLAYER_SPAWN),
             playable_player_config(),
             arena_world(),
-            crate::player_demo::DEMO_TICK_HZ,
+            crate::movement::MOVEMENT_HZ,
         );
         driver.set_trace_recording(trace_policy);
         self.driver = driver;
@@ -2038,7 +2038,7 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
                 demo.encounter.blocked,
                 demo.encounter.out_of_range,
                 demo.driver.executed_ticks_total(),
-                crate::player_demo::DEMO_TICK_HZ,
+                crate::movement::MOVEMENT_HZ,
                 demo.driver.outstanding_ticks(),
                 demo.driver.refused_steps(),
             )

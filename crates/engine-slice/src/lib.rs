@@ -100,6 +100,7 @@ pub mod garage_demo;
 pub mod garage_scene;
 pub mod json_string;
 pub mod math;
+mod movement;
 pub mod npc;
 pub mod npc_memory_lane;
 pub mod orchestration;

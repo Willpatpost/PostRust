@@ -709,7 +709,7 @@ pub fn record_canonical_package(root: &Path) -> std::io::Result<RecordSummary> {
     report.push('\n');
     report.push_str(&format!(
         "cadence: scripted hz={}\n",
-        crate::player_demo::DEMO_TICK_HZ
+        crate::movement::MOVEMENT_HZ
     ));
     report.push_str(&format!("trace-algo: {TRACE_ALGO}\n"));
     report.push_str(&format!("dynamics-algo: {DYNAMICS_ALGO}\n"));
@@ -1656,7 +1656,7 @@ mod tests {
              dynamics-algo: {DYNAMICS_ALGO}\ntotal-ticks: {ticks}\n",
             env!("CARGO_PKG_VERSION"),
             revision_line(),
-            crate::player_demo::DEMO_TICK_HZ
+            crate::movement::MOVEMENT_HZ
         )
         .len();
         let mut total = head;
@@ -1701,7 +1701,7 @@ mod tests {
         report.push('\n');
         report.push_str(&format!(
             "cadence: scripted hz={}\n",
-            crate::player_demo::DEMO_TICK_HZ
+            crate::movement::MOVEMENT_HZ
         ));
         report.push_str(&format!("trace-algo: {TRACE_ALGO}\n"));
         report.push_str(&format!("dynamics-algo: {DYNAMICS_ALGO}\n"));

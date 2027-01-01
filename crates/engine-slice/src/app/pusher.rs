@@ -209,7 +209,7 @@ impl Pusher {
         block: &mut PoseBlock,
     ) -> Result<(), String> {
         let elapsed = self.animation_start.map_or(0, |t| tick.saturating_sub(t));
-        let seconds = elapsed as f32 / crate::player_demo::DEMO_TICK_HZ as f32;
+        let seconds = elapsed as f32 / crate::movement::MOVEMENT_HZ as f32;
         let time = if self.contact || seconds < self.skin.clip().duration() {
             seconds
         } else {

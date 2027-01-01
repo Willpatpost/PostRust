@@ -1120,3 +1120,27 @@ minimize and restore. Check for a stationary view after releasing input,
 no queued jump or pause, and responsive fresh movement. Verify that
 pausing releases the pointer and resuming captures it again. Record the
 OS, window system, input device and observed capture transitions.
+
+## M2 movement and controls
+
+The first M2 change starts from `3b6f325f` (tree
+`0d6c17f90fa201fbaacf321359bf8fb82741950b`). The owner authorized M2
+after the M1 implementation pass. This part depends on CPU characterization
+of Play and replay. It leaves hardware validation and independent review
+open and makes no decision on the physical depth or merge holds.
+
+| Consumer | Policy |
+| --- | --- |
+| Project Play, saved services and CLI | Shared 60 Hz movement and zero step height. Room dynamics use the same gravity and tick duration. |
+| Street | Same base, with step height set to curb height plus 0.03 m. |
+| Pusher and replay | Pose seconds, replay headers and checkpoint cadence use the movement rate. Preserve existing encodings and rejection of other checkpoint rates. |
+| Player demo | Existing public imports re-export the shared values, configuration and interactive mapper. |
+| Gatehouse, combat and encounter | Gatehouse overrides step height to 0.55 m. Combat and encounter keep consuming that configuration. |
+| Campaign | `SimConfig` owns the default 10 Hz schedule and its own accumulator. |
+
+The existing `sim_determinism` equal-tick case now also advances three
+independent clocks over 100 ms. Expect one campaign tick at 10 Hz and
+three at 30 Hz, six project ticks in both cases, and two ticks for a
+separate player configured at 20 Hz. Use CI's movement, Play, replay,
+checkpoint, street and CLI fixtures to check compatibility. Keep the
+original fingerprint and byte pins. No new runtime result is claimed here.

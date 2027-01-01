@@ -47,6 +47,16 @@ until the required physical and independent evidence is accepted.
 | Recovery | [Interruption and retention tests](../MVP-PUSHER-INTEGRATION.md#m1-interruption-and-retention-checks) cover import, backup, restore, the oldest of 128 undo steps, the next eviction and an active reader spanning SQLite reclamation. [Restore ownership](DECISIONS.md#m1-restore-directory-ownership) covers linked destinations, exclusive claims and rollback with borrowed directories. [Backup isolation](DECISIONS.md#m1-backup-isolation) checks the pair without adjacent SQLite files. | Long-duration disk and memory recovery, real power interruption and valuable-data approval remain separate. Use disposable projects only. |
 | Graphics | [Device protocol and comparisons](../MVP-PUSHER-INTEGRATION.md#architecture-milestone-m1-graphics-comparison) retain raw depth and exact color comparisons. [Linux CI evidence](../MVP-PUSHER-INTEGRATION.md#m1-linux-graphics-evidence) separates Pusher color, shadow and verification exits and checks Marquee indexing and culling separately. | [Filtered packing](../MVP-PUSHER-INTEGRATION.md#m1-filtered-panel-correction) matches the 14 original Apple M1 debug views locally. Independent review, physical depth, listening and merge remain pending. |
 
+### M2 application behavior
+
+The owner authorized starting M2 after the M1 implementation pass.
+The [movement policy](../../crates/engine-slice/src/movement.rs) and
+[interactive mapping](../../crates/engine-slice/src/player_controls.rs)
+follow the [application ownership decision](DECISIONS.md#m2-movement-policy).
+M1 physical and independent acceptance remain open. See the
+[scope and verification notes](../MVP-PUSHER-INTEGRATION.md#m2-movement-and-controls)
+before continuing with presentation ownership.
+
 ### M0 baseline
 
 On 2026-12-31, `git rev-parse origin/main origin/main^{tree} HEAD HEAD^{tree}`

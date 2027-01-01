@@ -17,7 +17,7 @@ impl ProjectService {
         let scene = hash_object(&self.document().encode());
         let mut report = format!(
             "postrust/pusher-replay/1 scene={scene} crate={crate_id} hz={} forward=90 idle=60\n",
-            crate::player_demo::DEMO_TICK_HZ
+            crate::movement::MOVEMENT_HZ
         );
         let mut scratch = SkinEvalScratch::new(engine_animation::HUMANOID_JOINTS);
         let mut block = rest_pose_block();

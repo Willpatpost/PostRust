@@ -737,7 +737,7 @@ impl EncounterDemo {
             PlayerState::spawn(PLAYER_SPAWN),
             playable_player_config(),
             encounter_arena_world(),
-            crate::player_demo::DEMO_TICK_HZ,
+            crate::movement::MOVEMENT_HZ,
         );
         EncounterDemo {
             driver,
@@ -820,7 +820,7 @@ impl EncounterDemo {
             PlayerState::spawn(PLAYER_SPAWN),
             playable_player_config(),
             encounter_arena_world(),
-            crate::player_demo::DEMO_TICK_HZ,
+            crate::movement::MOVEMENT_HZ,
         );
         // G's NB-3 pairing rule (BINDING): the spine is REBUILT, not
         // in-place reset — the fresh dormant world plus the fresh
