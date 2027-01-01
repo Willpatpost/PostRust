@@ -909,6 +909,11 @@ impl PlaySession {
         self.driver.continuation()
     }
 
+    #[cfg(all(test, feature = "presentation", feature = "sqlite"))]
+    pub(super) fn refused_steps(&self) -> (u64, u64) {
+        (self.driver.refused_steps(), self.dynamics.refused_steps())
+    }
+
     /// The dynamic crate's box (min, max) — the world mirror's source
     /// and the renderer's fallback-box read. The session's only
     /// body, by construction.

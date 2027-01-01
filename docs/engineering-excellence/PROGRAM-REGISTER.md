@@ -33,6 +33,20 @@ and milestone pushes on `mvp/pusher-integration`. Follow [PR #363](https://githu
 for the rolling head. Older entries below retain their original scope.
 The reference to “current main” in owner-maintained AGENTS.md dates to #359.
 
+### M1 implementation and remaining gates
+
+The [M0 commit](https://github.com/Willpatpost/PostRust/commit/cd0d28473c54c0c3b15f8d928c854345c52d716e)
+passed [28/28 hosted jobs](https://github.com/Willpatpost/PostRust/actions/runs/53063990990).
+The following M1 changes are ready for review. The milestone stays open
+until the required physical and independent evidence is accepted.
+
+| Boundary | Witness | Outstanding |
+| --- | --- | --- |
+| Checked Play | [Hub tests](../../crates/engine-slice/src/app/hub/battery.rs) compare a working parent and child against saved transforms through Stop, save and reopen. Pusher compares individual ticks, batched frames without audio and scripted inputs including jump, look, focus cancellation and recontact. | Physical focus and pointer recovery across platforms. |
+| SQLite | [Configuration and commit decisions](DECISIONS.md#m1-sqlite-configuration-and-transaction-outcomes) cover typed refusal before file creation, cleanup semantics and SQL extension denial. | Other hosts verify their platform counts in CI. |
+| Recovery | [Joint subprocess test](../../crates/engine-slice/tests/cli_corpus/pusher_recovery.rs) exits immediately before and after manifest publication, the first asset rename and final restore directory sync. It verifies the isolated backup, new-process restore, head, asset bytes, retained undo, replay and the next edit. | Real power interruption, long-lived reclamation with readers and valuable-data approval remain separate. Never delete a real project to reproduce a test. |
+| Graphics | [Device protocol and comparisons](../MVP-PUSHER-INTEGRATION.md#architecture-milestone-m1-graphics-comparison) retain raw depth and exact color comparisons. | MoltenVK divergence remains open. Keep the physical, listening and merge holds. |
+
 ### M0 baseline
 
 On 2026-12-31, `git rev-parse origin/main origin/main^{tree} HEAD HEAD^{tree}`

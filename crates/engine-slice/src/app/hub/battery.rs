@@ -6475,6 +6475,102 @@ pub(super) mod tests {
         assert_eq!(state.service.load_document().unwrap().encode(), saved);
     }
 
+    // Check an actual trace-disabled preview against a separately derived
+    // saved session. The oracle supplies tick inputs, never raw frame events.
+    fn compare_pusher_schedules(service: &ProjectService) {
+        use engine_core::MoveIntent;
+        const PERIOD: u64 = 16_666_666;
+        let start = || service.derive_saved_play_for_object(1).unwrap();
+        let mut grouped = start().into_live_preview();
+        let mut single = start().into_live_preview();
+        let mut scripted = start();
+        assert!(!grouped.driver_continuation().record_trace);
+        let edge = MoveIntent {
+            look: (0.125, -0.0625),
+            jump_pressed: true,
+            ..Default::default()
+        };
+        // A focus loss cancels both pending edges before the next tick.
+        grouped.frame(Duration::ZERO, edge);
+        assert!(grouped.driver_continuation().pending_jump);
+        grouped.clear_pending_input();
+        assert_eq!(grouped.driver_continuation().pending_look, (0., 0.));
+        assert!(!grouped.driver_continuation().pending_jump);
+
+        let mut scratch =
+            engine_animation::gltf_skin::SkinEvalScratch::new(engine_animation::HUMANOID_JOINTS);
+        let mut pose = |play: &PlaySession| {
+            let mut block = engine_animation::rest_pose_block();
+            play.pusher
+                .as_ref()
+                .unwrap()
+                .pose(play.readout().tick, &mut scratch, &mut block)
+                .unwrap();
+            engine_animation::pack_pose_bytes(&block)
+        };
+        for (batches, held, buffer) in [
+            (18, play_forward(), false),
+            (
+                9,
+                MoveIntent {
+                    forward: -1,
+                    ..Default::default()
+                },
+                false,
+            ),
+            (16, play_forward(), false),
+            (
+                4,
+                MoveIntent {
+                    strafe: 1,
+                    ..Default::default()
+                },
+                true,
+            ),
+        ] {
+            for batch in 0..batches {
+                let pending = buffer && batch == 0;
+                if pending {
+                    grouped.frame(Duration::ZERO, edge);
+                }
+                run::advance_play(&mut grouped, Duration::from_nanos(PERIOD * 3), held, None);
+                for index in 0..3 {
+                    let consumed = if pending && index == 0 {
+                        MoveIntent {
+                            look: edge.look,
+                            jump_pressed: true,
+                            ..held
+                        }
+                    } else {
+                        held
+                    };
+                    single.frame(Duration::from_nanos(PERIOD), consumed);
+                    assert_eq!(scripted.run_scripted(1, |_| consumed), 1);
+                    assert_eq!(single.readout(), scripted.readout());
+                    assert_eq!(single.dynamics_state(), scripted.dynamics_state());
+                    assert_eq!(pose(&single), pose(&scripted));
+                    assert_eq!(
+                        single.pusher.as_ref().unwrap().impacts,
+                        scripted.pusher.as_ref().unwrap().impacts
+                    );
+                }
+                assert_eq!(grouped.readout(), scripted.readout());
+                assert_eq!(grouped.dynamics_state(), scripted.dynamics_state());
+                assert_eq!(pose(&grouped), pose(&scripted));
+                assert_eq!(
+                    grouped.pusher.as_ref().unwrap().impacts,
+                    scripted.pusher.as_ref().unwrap().impacts
+                );
+                assert_eq!(grouped.driver_continuation().pending_look, (0., 0.));
+                assert!(!grouped.driver_continuation().pending_jump);
+            }
+        }
+        for session in [&grouped, &single, &scripted] {
+            assert_eq!(session.refused_steps(), (0, 0));
+            assert_eq!(session.pusher.as_ref().unwrap().impacts, 2);
+        }
+    }
+
     #[test]
     fn pusher_import_place_play_stop_reopen_and_replay() {
         use engine_animation::gltf_skin::SkinEvalScratch;
@@ -6611,6 +6707,7 @@ pub(super) mod tests {
         let state = editor_probe_state(&mut hub);
         assert_eq!(state.service.document().encode(), saved);
         assert_eq!(state.service.pusher_replay(1).unwrap(), scripted);
+        compare_pusher_schedules(&state.service);
         state.service.move_object(2, [0., 0., 0.]).unwrap();
         assert!(state.service.pusher_replay(1).is_err());
         state.service.move_object(2, [1., 0., 2.5]).unwrap();
@@ -7743,7 +7840,7 @@ pub(super) mod tests {
     fn collision_authoring_selection_difference_and_stop_preserve_authorship() {
         let root = scratch_root();
         let mesh_path = write_triangle(&root, "triangle.glb");
-        let (_project, mut hub) = p0e2_fresh_project(&root, "Selection And Stop");
+        let (project, mut hub) = p0e2_fresh_project(&root, "Selection And Stop");
         {
             let Screen::Project(state) = &mut hub.screen else {
                 panic!("the project stays open");
@@ -7858,6 +7955,32 @@ pub(super) mod tests {
                 state.outliner.selected(),
             )
         };
+        // Move the selected parent without saving. Its child must move
+        // by the same amount, while the saved query still sees the old room.
+        editor_probe_state(&mut hub).edit.restore([3., 0., 0.]);
+        hub.apply(Action::Play);
+        let preview = {
+            let state = editor_probe_state(&mut hub);
+            let saved = state.service.derive_saved_play_for_object(2).unwrap();
+            assert_eq!(saved.crate_translation(), [2., 0., 0.]);
+            let live = state.play.as_ref().unwrap();
+            assert_eq!(live.crate_translation(), [3., 0., 0.]);
+            let boxes = live.collision_world().colliders();
+            // The last two proxies are the child and the moving parent.
+            assert_eq!(boxes[boxes.len() - 2].min, [2.5, 0., -0.5]);
+            assert_eq!(boxes.last().unwrap().min, [2.5, 0., -0.5]);
+            boxes.to_vec()
+        };
+        hub.apply(Action::Stop);
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.close_project().unwrap();
+        hub.opened_project(ProjectService::open(&project));
+        let saved = editor_probe_state(&mut hub)
+            .service
+            .derive_saved_play_for_object(2)
+            .unwrap();
+        assert_eq!(saved.collision_world().colliders(), preview);
         hub.close_project().unwrap();
         fs::remove_dir_all(root).unwrap();
         assert_eq!(

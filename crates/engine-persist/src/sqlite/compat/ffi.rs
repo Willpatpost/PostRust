@@ -180,7 +180,7 @@ pub fn code_to_str(code: c_int) -> &'static str {
     // SAFETY: SQLite returns a process-lifetime static string or null.
     let err_str = unsafe { sqlite3_errstr(code) };
     if err_str.is_null() {
-        "Unknown errod code"
+        "Unknown error code"
     } else {
         // SAFETY: SQLite's error strings are plain ASCII.
         unsafe { std::ffi::CStr::from_ptr(err_str) }

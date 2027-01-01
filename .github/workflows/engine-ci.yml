@@ -1523,8 +1523,10 @@ jobs:
           # (fa07, 2026-12-12) The locator's 3 sqlite-gated persist
           # battery tests move the exclusion boundary: MEASURED
           # 159 Linux / 158 non-Linux at the lane tree 0620be76.
-          expected_excluded=157
-          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=156; fi
+          # M1 adds three platform-independent SQLite tests. Keep the
+          # measured Linux/Windows exclusion delta (Darwin is not in this job).
+          expected_excluded=160
+          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=159; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
           [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
           [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
@@ -2168,13 +2170,15 @@ jobs:
           # (fa07 remediation, 2026-12-13) The advisory/probe
           # batteries deleted with the API — MEASURED 935/0/9;
           # Darwin 932, Windows 879.
-          expected=935
+          # Three SQLite-only M1 regressions. Darwin measured 935 passes,
+          # 14 result lines. The three functions have no platform gates.
+          expected=938
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=932 ;;
-            *) expected=879 ;;
+            Darwin) expected=935 ;;
+            *) expected=882 ;;
           esac
           expected_ignored=0
           expected_results=14

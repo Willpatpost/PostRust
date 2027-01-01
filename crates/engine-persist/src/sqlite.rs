@@ -175,6 +175,8 @@ pub struct SqliteMediumConfig {
     /// schedule, while the store-open WAL transition — whose
     /// exclusive-lock acquisition bypasses that schedule — retries
     /// externally under a deadline capped at this same bound.
+    /// Whole milliseconds must fit a signed 32-bit integer. Invalid
+    /// values are rejected before opening the database.
     pub busy_timeout: Duration,
 }
 
@@ -303,6 +305,8 @@ impl SqliteMedium {
         config: &SqliteMediumConfig,
         fault: Option<SqliteFaultControl>,
     ) -> Result<Self, MediumError> {
+        Connection::timeout_millis(config.busy_timeout)
+            .map_err(|e| sqlite_err("validate busy_timeout", e))?;
         let db_path = path.into();
         let conn = Connection::open(&db_path).map_err(|e| sqlite_err("open", e))?;
         configure_writable(&conn, config)?;

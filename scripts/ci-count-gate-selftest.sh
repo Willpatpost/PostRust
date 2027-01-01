@@ -614,7 +614,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # (exit 0), at that increment the Linux shard sums were 2250/17/53. Other platforms were not inferred.
 # (final-ci-pins, 2026-12-24 EST) MEASURED Linux shard actuals: core 831/3/26, persist 935/0/14, renderer 499/14/13. Locked Linux and hosted Ubuntu agree; mirror sums are 2265/17/53. No other platform aggregate is inferred.
 # Coverage bloom adds three platform-independent renderer tests (499 -> 502).
-aggregate_passed=2268
+# M1 adds three SQLite provider tests to the persist shard.
+aggregate_passed=2271
 # (d2r re-hop-3 completion, 2026-12-20) the D2's renderer +3 composed on main 175894c5: 816 + 935 + 468 = 2219 — the CI actual across all three OSes (run 50590878305) + the lane postfix renderer gate green + the D2CONF fix directive; the release + shard sites move 465 -> 468 in the SAME commit (the lease law; core 816/3/25 + persist 935/0/14 + the renderer ignored 1 + results 9 all UNMOVED — the ignored aggregate 4 + the results aggregate 48 stand).
 # (cook-storage B2+B7 phase 1, 2026-12-19) The overnight hardening
 # controls renderer +4 composed on post-#318 main: 816 + 935 + 465 = 2216
@@ -776,13 +777,13 @@ blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
 # (fa07, 2026-12-12) the persist Darwin/Windows literals move with the
 # +3 sqlite-gated substrate tests (931 -> 934, 878 -> 881 — the same
 # platform-uniform compose as the Linux pin's 934 -> 937).
-persist_darwin_pin=932
+persist_darwin_pin=935
 if printf '%s\n' "$blk" | grep -qF "Darwin) expected=$persist_darwin_pin"; then
   note "persist Darwin pin $persist_darwin_pin present (931 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence pair-of-pairs +5 + the dec2 F-30 cyclic-descent witnesses +2 + the depelim E-3 sha-swap witness +1, platform-uniform)"
 else
   failed "persist Darwin pin $persist_darwin_pin missing"
 fi
-persist_windows_pin=879
+persist_windows_pin=882
 if printf '%s\n' "$blk" | grep -qF "*) expected=$persist_windows_pin"; then
   note "persist Windows pin $persist_windows_pin retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence three + the dec2 F-30 cyclic-descent witnesses +2 + the depelim E-3 sha-swap witness +1, platform-uniform — the composite a3 accounting pair rides the same cfg(unix) gate as its store helper)"
 else

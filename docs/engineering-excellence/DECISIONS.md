@@ -12503,3 +12503,42 @@ jobs, disabled incremental compilation and a dedicated home target.
 | `cargo test --locked -p engine-persist --lib -- --test-threads=2` | 0 | 740 passed, 0 ignored |
 | `cargo test --locked -p engine-slice --lib -- --test-threads=2` | 0 | 840 passed, 3 ignored |
 | `cargo test --locked -p engine-slice --features crash-test-seams,test-support --test v2w_f4_bound_lifecycle -- --test-threads=2` | 0 | 20 passed, 0 ignored |
+
+## M1 SQLite configuration and transaction outcomes
+
+The approved [architecture plan](../PostRust-architecture-and-product-plan.md#trust)
+keeps the provider's explicit commit and reconciliation rules. The alternative
+of changing the public compatibility layer's `finish` result would break its
+pinned cleanup semantics. With commit-on-drop a failed commit followed by a
+successful rollback reports successful cleanup. The provider must call
+`commit` to observe the outcome. Strict Clippy disallows `finish` and
+`set_drop_behavior` in engine-persist outside the compatibility regression.
+The regression uses a real deferred foreign key, reopens the database and
+checks the valid case as well. No public type or journal format changes.
+
+Reject invalid busy timeouts before opening the file. Clamping to a shorter
+wait would silently alter the requested contention policy. Whole milliseconds
+up to the signed SQLite maximum retain their previous truncation. The WAL
+transition measures elapsed time from the first busy result and subtracts it
+from the budget without adding an arbitrary duration to an Instant.
+
+The provider owns each connection and closes it on initialization failure
+or drop. Statements borrow a live connection and finalize on drop. A backup
+borrows both connections and finishes its native handle before either closes.
+The thread-safety check precedes open. The Send exception permits moving an
+owned connection, with no shared concurrent use of a NOMUTEX handle.
+The vendored build enables the native SQLite load-extension option. The
+provider exposes no loader and does not enable the separate SQL function
+flag. A provider query must return an authorization error. Retain the current
+C build flags pending compatibility evidence for any change.
+
+On macOS, starting from M0 `cd0d2847`, the test-only tree
+`a5ae43a1334399afb6a964926a3b15f25b7e563e` reproduced the overflow panic
+with `cargo test --locked -p engine-persist --lib sqlite::tests::busy_timeout_is_checked_before_creation_and_preserves_millisecond_truncation -- --exact`
+(exit 101). On tree `64ebdba45c976cf5ea93a78ad63d8070ba017943`,
+`cargo test --locked -p engine-persist --lib sqlite::tests::` exited 0
+(9 passed) and `cargo test --locked -p engine-persist --features engine-persist/composite-test-fixture`
+exited 0 (935 passed, 0 ignored, 14 summaries). These intermediate trees
+belong to the local evidence package. The new three tests are SQLite-only
+on every OS. Preserve result lines and ignored counts. The other platforms
+must verify the same delta in CI.

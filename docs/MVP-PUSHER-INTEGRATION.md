@@ -874,3 +874,90 @@ physical storage device is available, so the second custody copy is same-device
 backup, **not independent failure-domain protection**. Original Astra raw-log
 custody is NOT ASSESSED; the baseline and candidate evidence here was
 regenerated locally.
+
+## Architecture milestone M1 graphics comparison
+
+Use [resource limits](#resource-limits) and [M1 checks](#m1-checks) above.
+Run the shadow device command with raw samples enabled. Keep the device
+exit and the verifier exit separately. The verifier pins the CPU-selected
+coordinates, both poses and the original 3 × 10⁻⁷ threshold.
+
+```bash
+export POSTRUST_SHADOW_TEXELS=1
+pusher_run "$d/pusher_device" shadow >"$d/shadow.log" 2>&1
+python3 scripts/check-pusher-graphics.py --depth "$d/shadow.log"
+pusher_run cargo build --locked -p engine-slice --features test-support --example night_market
+cp "$CARGO_TARGET_DIR/debug/examples/night_market" "$d/"
+pusher_run "$d/night_market" --new-marquee "$d/project"
+for mode in flat cull indexed flat2 cull2; do
+  opts=(--marquee --compact-road --smooth)
+  case "$mode" in
+    cull*) opts+=(--cull) ;;
+    indexed) opts+=(--indexed) ;;
+  esac
+  pusher_run "$d/night_market" "${opts[@]}" --capture-rain "$d/project" "$d/$mode"
+done
+python3 scripts/check-pusher-graphics.py --views "$d/flat" "$d/flat2"
+python3 scripts/check-pusher-graphics.py --views "$d/cull" "$d/cull2"
+```
+
+Then run each cross-mode comparison separately, retaining failures.
+`python3 scripts/check-pusher-graphics.py --views LEFT RIGHT` requires
+14 complete 1280 × 720 PPMs and compares every RGB byte. The first reported
+coordinate is zero-based from the top left. All three comparisons must
+match for equivalence. They isolate indexing from visibility planning.
+
+On the M0 binaries (tree `502c0375c90ac05fe2cce2f815ea93e9e48c61ca`),
+Apple M1, 8 GiB, macOS 27.3.1, debug with validation, MoltenVK
+`583db6b034852823ad40c0c80fe0f5f145bd55b031310d356c29d685efe8d61c`,
+the above device commands and within-mode comparisons exited 0.
+The separate color and populated-shadow commands also exited 0.
+The raw Pusher comparison found 152 values, maximum absolute difference
+2.384185791015625 × 10⁻⁷ at (447, 527), push pose. This new local device
+run cannot establish independent acceptance or recover the historic log.
+
+| LEFT | RIGHT | Exit | Different views |
+| --- | --- | --- | --- |
+| flat | indexed | 1 | 10/14 |
+| indexed | cull | 1 | 2/14 (Hachi and Lamps) |
+| flat | cull | 1 | 10/14 |
+
+The identical repeated captures isolate a repeatable difference on this
+device. Dry Arrival already differs without wet reflections. Indexing alone
+reproduces a difference. Do not attribute every discrepancy to frustum
+rejection. Preserve the flat reference and exact comparison during diagnosis.
+
+### M1 local test record
+
+On the same Mac, tree `2699ba72fd8bd70db70493595801e1330dbf6b26`,
+build both examples with `cargo build --locked -p engine-slice --features test-support --example pusher_device --example night_market`
+(exit 0). The shadow, color and populated-shadow commands and the depth
+verifier exited 0 again. The maximum of 152 differences was unchanged.
+The [desktop and SQLite replay comparison](engineering-excellence/PROGRAM-REGISTER.md#reproduction-and-holds)
+also exited 0. Running `pusher_device room` on the same authored input
+as the replay test (before tampering) exited 0 with CoreAudio active, two
+frames, one impact, no refused cues and no validation warnings or errors.
+This only checks the reported events. Human listening remains outstanding.
+
+Using the M0 project, the three capture commands above exited 0 on this
+build both normally and with `MVK_CONFIG_FAST_MATH_ENABLED=0` in the
+process environment. In both runs the flat-to-indexed and flat-to-cull
+comparisons each exited 1 with 10/14 differing views. For example, in the
+ordinary flat-to-cull comparison the first difference in `arcade.ppm`
+is at (846, 380), RGB `220c17` versus `210c17`. These observations do
+not establish the driver setting's effect or the cause of the discrepancy.
+
+Use the resource wrapper for each command below. The second tree
+`61ad5e92cd96698cdf4ad258763f386ec282d697` includes the CI count
+self-test update. Both are intermediate trees with reconstruction patches
+against M0 in the local evidence archive. The final feature-aware Clippy
+configuration and documentation are separate from these runs.
+
+| Tree | Command | Exit | Passed | Ignored |
+| --- | --- | --- | --- | --- |
+| `2699ba72` | `cargo test --locked -p engine-slice --features crash-test-seams,test-support --test cli_corpus --test pp_b1_backup --test render_shadows --test render_skin_admission --test collision_authoring --test v2w_f4_bound_lifecycle -- --test-threads=2` | 0 | 100 | 6 |
+| `61ad5e92` | `cargo test --locked -p engine-slice --no-default-features --features sqlite,crash-test-seams,test-support --test v2w_f4_bound_lifecycle -- --test-threads=2` | 0 | 20 | 0 |
+| `61ad5e92` | `cargo test --locked -p engine-slice --lib` | 0 | 840 | 3 |
+
+The ignored cases have their own prerequisites. Neither these counts nor
+the device commands above clear the complete hardware matrix.

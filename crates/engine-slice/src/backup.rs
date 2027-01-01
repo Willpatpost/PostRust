@@ -132,6 +132,15 @@
 //!   which every bound backup proves through the isolated scratch
 //!   restoration before the set is called usable.
 
+// Only the crash-test build can stop without running destructors. The
+// subprocess oracle uses a distinct exit code to detect a missed boundary.
+#[cfg(feature = "crash-test-seams")]
+fn interrupt_publication(phase: &str) {
+    if std::env::var_os("POSTRUST_TEST_BACKUP_EXIT").is_some_and(|value| value == phase) {
+        std::process::exit(86);
+    }
+}
+
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -1458,7 +1467,11 @@ pub fn backup_campaign(
         bound,
         assets,
     };
+    #[cfg(feature = "crash-test-seams")]
+    interrupt_publication("before-manifest");
     let directory_sync = write_manifest(output_dir, &manifest)?;
+    #[cfg(feature = "crash-test-seams")]
+    interrupt_publication("after-manifest");
     // (6) Usable only after the verification: the isolated scratch
     // restoration and the real B4 recovery.
     verify_backup(output_dir)?;
@@ -2503,6 +2516,8 @@ pub fn restore_backup(
                     hash: reference.identity,
                 }));
             }
+            #[cfg(feature = "crash-test-seams")]
+            interrupt_publication("before-asset");
             let publish = if FAIL_NEXT_ASSET_RENAME.with(|armed| armed.replace(false)) {
                 Err(std::io::Error::other(
                     "injected asset-publication rename failure (the SF 1 seam)",
@@ -2520,6 +2535,8 @@ pub fn restore_backup(
                 let _ = fs::remove_file(&staged);
             }
             publish.map_err(|e| io_err("publish the restored asset", destination, e))?;
+            #[cfg(feature = "crash-test-seams")]
+            interrupt_publication("after-asset");
         }
         copy_into_synced(&backup_dir.join(BACKUP_DB), &mut database).map_err(|e| {
             classify_durability_failure("restore database copy flush", db_destination, e)
@@ -2577,7 +2594,11 @@ pub fn restore_backup(
     // all.
     let mut created_files: Vec<&Path> = vec![journal_destination, db_destination];
     created_files.extend(asset_destinations.iter().map(|path| path.as_path()));
+    #[cfg(feature = "crash-test-seams")]
+    interrupt_publication("before-sync");
     publish_restore_destinations(&created_files, assets_dir.as_deref(), restore_sync)?;
+    #[cfg(feature = "crash-test-seams")]
+    interrupt_publication("after-sync");
     Ok(())
 }
 

@@ -1,0 +1,7 @@
+# Only the compatibility regression may opt into drop-driven completion.
+# No-default builds omit sqlite entirely. In SQLite builds the compatibility
+# test expects this lint, so a stale path fails the strict all-targets check.
+disallowed-methods = [
+  { path = "engine_persist::sqlite::compat::Transaction::finish", allow-invalid = true, reason = "cleanup may succeed after rollback; use commit() to observe the write result" },
+  { path = "engine_persist::sqlite::compat::Transaction::set_drop_behavior", allow-invalid = true, reason = "provider writes must explicitly commit and reconcile failures" },
+]
