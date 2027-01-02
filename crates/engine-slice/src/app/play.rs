@@ -1677,7 +1677,9 @@ mod tests {
 
         let mut raw = start();
         raw.run_scripted(3, |_| frame);
-        assert_ne!(raw.readout().player.yaw, live.readout().player.yaw);
+        // Yaw aliases here (0.1875 on both paths). Pitch distinguishes
+        // replaying the frame three times from consuming the buffered look once.
+        assert_ne!(raw.readout().player.pitch, live.readout().player.pitch);
         assert_ne!(
             raw.readout().player.position[1],
             live.readout().player.position[1]

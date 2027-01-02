@@ -302,6 +302,54 @@ fn deactivation_persists_t1_before_the_simulation_discards() {
 /// live, and a fresh recovery retries coherently.
 #[test]
 fn a_journal_failure_prevents_the_clock_advance() {
+    use engine_core::Fingerprinter;
+    use engine_persist::hash::hash_object;
+    use engine_slice::crossing::{restore_session, save_session};
+
+    #[derive(PartialEq)]
+    struct Snapshot {
+        tick: Tick,
+        lane: u64,
+        held: u64,
+        spatial: u64,
+        region: u64,
+        stage4: u64,
+        object: engine_persist::Hash,
+        bytes: Vec<u8>,
+    }
+
+    // Log each component separately and compare the complete bytes
+    // without dumping the whole session on a mismatch.
+    fn observe(label: &str, spine: &Spine<NpcWorld>, director: &RegionDirector) -> Snapshot {
+        let mut spatial = Fingerprinter::new();
+        spine.world().spatial_fingerprint(&mut spatial);
+        let mut region = Fingerprinter::new();
+        director.region_fingerprint(&mut region);
+        let bytes = save_session(spine, director).unwrap();
+        let state = Snapshot {
+            tick: spine.clock(),
+            lane: spine.lane_state_fingerprint(),
+            held: spine.held_fingerprint(),
+            spatial: spatial.finish(),
+            region: region.finish(),
+            stage4: stage4_state_fingerprint(spine, director),
+            object: hash_object(&bytes),
+            bytes,
+        };
+        println!(
+            "{label} tick={:?} lane={} held={} spatial={} region={} stage4={} bytes={} object={}",
+            state.tick,
+            state.lane,
+            state.held,
+            state.spatial,
+            state.region,
+            state.stage4,
+            state.bytes.len(),
+            state.object.hex()
+        );
+        state
+    }
+
     let dir = TestDir::new("journal-failure");
     let location = found_location(&dir, false);
     let control =
@@ -310,7 +358,19 @@ fn a_journal_failure_prevents_the_clock_advance() {
     let (spine, director) = scenario_pair(150, &near_region_4());
     let mut session =
         OrchestratedSession::open(spine, director, &location, journal, "pp-b4-orch").unwrap();
-    // A snapshot first (the recovery's anchor).
+    let mut reference = scheduled_reference();
+    let initial = observe("original", session.spine(), session.director());
+    let (restored, director) = restore_session(&initial.bytes).unwrap();
+    assert!(observe("direct restore", &restored, &director) == initial);
+    assert!(
+        observe(
+            "scheduled",
+            reference.spine(),
+            reference.director().unwrap()
+        ) == initial
+    );
+
+    // Publish the initial state before any far-boundary transitions.
     let handle = session
         .submit_publication(session.capture_snapshot().unwrap())
         .unwrap();
@@ -318,6 +378,7 @@ fn a_journal_failure_prevents_the_clock_advance() {
         session.wait_publication(handle).unwrap(),
         PublicationOutcome::Accepted { .. }
     ));
+    assert!(observe("published", session.spine(), session.director()) == initial);
     let clock_before = session.clock();
     // The far boundary: the journal append refuses; the tick aborts.
     let refusal = session.tick(&far_presence());
@@ -325,16 +386,31 @@ fn a_journal_failure_prevents_the_clock_advance() {
     assert_eq!(session.clock(), clock_before, "the clock did not advance");
     assert_ne!(session.region_level(4), LodLevel::Dormant);
     // Nothing was journaled (the pre-window fault writes nothing).
-    assert_eq!(
-        T1Journal::scan_file(dir.journal()).unwrap().committed.len(),
-        0
+    let committed = T1Journal::scan_file(dir.journal()).unwrap().committed.len();
+    assert_eq!(committed, 0);
+    // Earlier regions completed their transitions before the refusal.
+    // The second covering captures that progress at the unchanged clock.
+    let refused = observe("refused", session.spine(), session.director());
+    assert_ne!(refused.object, initial.object);
+    let covering = session.covering_revision().unwrap();
+    let mut store = SessionStore::open(&location).unwrap();
+    assert_eq!(store.head().unwrap(), Some(covering));
+    let record = store.read_record(&covering).unwrap();
+    assert_eq!(record.epoch, 2);
+    assert_eq!(record.content_refs, [refused.object]);
+    assert!(store.read_object(&refused.object).unwrap() == refused.bytes);
+    println!(
+        "covering={} epoch={} committed={committed}",
+        covering.hex(),
+        record.epoch
     );
-    // The coherent retry: a fresh recovery (its own fault-free journal).
+    drop(store);
     drop(session);
     let mut recovered =
         OrchestratedSession::recover(&location, &dir.journal(), "pp-b4-orch").unwrap();
-    let mut reference = scheduled_reference();
-    assert_matches_schedule(&recovered, &reference);
+    assert_eq!(recovered.covering_revision(), Some(covering));
+    assert!(observe("recovered", recovered.spine(), recovered.director()) == refused);
+    // Compare to the uninterrupted schedule once the retry finishes the tick.
     recovered.tick(&far_presence()).unwrap();
     advance_reference(&mut reference, far_from_region_4());
     assert_matches_schedule(&recovered, &reference);

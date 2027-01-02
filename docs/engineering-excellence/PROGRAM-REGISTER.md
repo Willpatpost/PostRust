@@ -65,9 +65,26 @@ device results remain separate from the source inventory.
 editor and saved poses through the same admission path and checks the
 collision world before creating the runtime. The viewport keeps the checked
 proxies. The [derivation workload](../MVP-PUSHER-INTEGRATION.md#m2-checked-play-derivation)
-and [paired tick checks](DECISIONS.md#m2-paired-play-tick) await execution.
+and [paired tick checks](DECISIONS.md#m2-paired-play-tick) ran locally.
 The campaign comparison covers elapsed-time debt, region changes,
 publication, recovery and retry. No new recording API was added.
+
+#### M2D verification candidate
+
+[Run 53205895833](https://github.com/Willpatpost/PostRust/actions/runs/53205895833)
+failed on `cbe1cc84`. The two exact regressions exited 101 on tree
+`5503a8af8d28540f95e5c4c3193c1e752b0e9ca0` and 0 on test-only tree
+`bb4838bea966460a8eeb67588e522fd88796101b`. The Play control now
+distinguishes pitch. The journal test checks the recovered epoch-2
+covering against the live state after refusal and compares the schedule
+again after retry. The [commands, exits and run lookup](../MVP-PUSHER-INTEGRATION.md#m2d-verification-candidate)
+include the macOS SDL harness rerun. Both heavy shards matched their
+existing pins. Match [PR checks](https://github.com/Willpatpost/PostRust/pull/363/checks)
+to the exact candidate SHA before citing a hosted result.
+
+Physical, independent-review, valuable-data, distribution and merge
+holds remain open. Next is PERSIST-01 (literal SQLite backup destinations),
+then CORE-01/02 restore integrity and WGSL-01/02 compiler correctness.
 
 ### M0 baseline
 

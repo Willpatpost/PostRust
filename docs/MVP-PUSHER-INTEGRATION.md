@@ -1217,8 +1217,8 @@ to the legacy translation-only derivation.
 
 To collect results within the resource controls above, use
 `cargo test --locked -p engine-slice --lib the_service_derives_an_isolated_play_instance -- --nocapture`.
-Retain the tree, output and exit status. Results are pending. Do not
-introduce a transform cache without evidence from the depth comparison.
+Retain the tree, output and exit status. The [local verification](#m2d-verification-candidate) includes the
+headless run. A cache decision still requires an isolated comparison.
 
 ### M2 tick comparisons
 
@@ -1233,4 +1233,72 @@ tick 150 through 140 headless ticks, eight elapsed-time ticks and a
 two-tick debt drain. The comparison spans deactivation, confirmation,
 reactivation, snapshot recovery and the next crossing. Fault cases cover
 retry after a journal refusal, stale publication and an uncertain worker
-outcome. The latter requires `test-support`. These checks await CI.
+outcome. The latter requires `test-support`. Local results follow.
+
+### M2D verification candidate
+
+The [starting run](https://github.com/Willpatpost/PostRust/actions/runs/53205895833)
+on `cbe1cc8474f1fe25015622bed5a190ab977104c8` (tree
+`5503a8af8d28540f95e5c4c3193c1e752b0e9ca0`) failed in Play and campaign
+recovery. Both commands below exited 101 locally on that tree. Both
+exited 0 on test-only tree `bb4838bea966460a8eeb67588e522fd88796101b`,
+before the two status files changed.
+
+```bash
+cargo test --locked -p engine-slice --lib app::play::tests::the_scripted_surface_replays_the_same_input_identically -- --exact
+cargo test --locked -p engine-slice --test pp_b4_orchestrated a_journal_failure_prevents_the_clock_advance -- --exact
+```
+
+- Both input paths yield yaw 0.1875. The negative control compares pitch
+  and keeps the separate jump-height check.
+- Running the recovery command with `--nocapture` appended exited 0.
+  At tick 150 the original, directly restored, scheduled and published
+  snapshots matched (Stage 4 `16207153026214821683`, 220,438 bytes).
+  Earlier region transitions completed before the journal refusal. The
+  live state after refusal and the recovered state matched in clock,
+  lane, held, spatial, region and Stage 4 fingerprints, serialized bytes
+  and content identity. The epoch-2 covering held the same 216,046
+  bytes (Stage 4 `7503401195280620056`, object
+  `921c4142c8d47b2865af4f03a5d99abefea4e1684a578fcf170dbbf7a26768d2`).
+  There were zero committed journal transactions. After retry the test
+  again compares with the uninterrupted schedule.
+
+#### Local verification
+
+The following rows refer to the same test-only tree on macOS arm64,
+using two Cargo jobs, incremental compilation off and a dedicated
+home-volume target. Step names refer to the executable commands in
+[engine-ci.yml](../.github/workflows/engine-ci.yml), executed with
+`bash -e` and the workflow's pipefail setting.
+
+| Command or workflow step | Exit | Observed result |
+| --- | --- | --- |
+| Tests (heavy shard g1), lines 2798–3539 | 0 | 1,329 passed, 80 ignored, 72 result lines |
+| Input-math protocol legs, lines 3557–3561 | 0 | Six protocol records |
+| Tests (heavy shard g2), lines 3599–3614 | 0 | 109 passed, 14 ignored, 16 result lines including 26 passing tests in `pp_b4_orchestrated` |
+| Local-only slice integration tier, lines 1573–1578 | 0 | Database refusal passed |
+| Headless composition gate, lines 1596–1620, with `RUST_TEST_NOCAPTURE=1` | 0 | 447 passed, two ignored, desktop parity and Pusher verification passed |
+| Clippy on the headless composition, lines 1636–1637 | 0 | SQLite without presentation |
+| `cargo fmt --all -- --check` | 0 | Formatting |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | 0 | Workspace lint |
+| `cargo test --locked --workspace --lib` | 0 | 2,773 passed, six ignored |
+| `cargo test --locked --workspace --bins --test '*' --examples` | 101 | SDL aborted in `input_dispatch` on the video thread assertion |
+| macOS engine-shell integration, lines 2536–2569 | 0 | One process per test, 29 passed, one ignored |
+| `cargo test --locked --workspace --exclude engine-shell --bins --test '*' --examples` | 0 | 1,219 passed, 116 ignored |
+| `cargo test --locked --workspace --doc` | 0 | One passed |
+
+The last two integration runs split the workspace at the macOS SDL
+process boundary. The shell's ignored test is the 60-second soak.
+The headless log includes all 12 `PLAY_START` rows. They were collected
+during a test suite and do not establish a performance budget.
+
+The candidate changes two tests and two status files. Count pins,
+production behavior, dependencies, public APIs and save formats are
+unchanged. Use [PR #363 checks](https://github.com/Willpatpost/PostRust/pull/363/checks)
+and the [engine-ci runs](https://github.com/Willpatpost/PostRust/actions/workflows/engine-ci.yml?query=branch%3Amvp%2Fpusher-integration+event%3Apull_request).
+Match the run to the candidate SHA. From the candidate checkout use
+`git rev-parse HEAD 'HEAD^{tree}'` and
+`gh run list --workflow engine-ci.yml --event pull_request --commit "$(git rev-parse HEAD)" --json databaseId,headSha,status,conclusion,url`.
+The hosted run ID and final tree belong in the separate post-push
+evidence. Physical, independent-review, valuable-data, distribution and
+merge holds remain in force.
