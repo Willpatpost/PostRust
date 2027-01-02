@@ -23,10 +23,9 @@ use crate::garage_scene::{
 };
 use engine_renderer::lit_scene::RouteWaypoint;
 use engine_renderer::{
-    DemoScenePreference, PresentModePreference, ProxyPopulation, RenderConfig, Renderer,
-    ValidationPreference,
+    DemoScenePreference, PresentModePreference, ProxyPopulation, RenderConfig, ValidationPreference,
 };
-use engine_shell::{DriverPreference, Keycode, ShellApp, ShellConfig, pace_until};
+use engine_shell::{DriverPreference, Keycode, ShellConfig, pace_until};
 use std::time::{Duration, Instant};
 
 /// The demo's frame cadence (the corner route's own reference).
@@ -41,23 +40,21 @@ pub fn run(
     present: PresentModePreference,
     validation: ValidationPreference,
 ) -> Result<(), String> {
-    let mut app = ShellApp::new(ShellConfig {
+    let shell = ShellConfig {
         title: "The Garage (the P4 second scene)".into(),
         width: 1280,
         height: 720,
         target_fps: FPS,
         driver: DriverPreference::Real,
-    })?;
-    let mut renderer = Renderer::new(
-        app.window(),
-        RenderConfig {
-            present_mode: present,
-            validation,
-            demo_scene: DemoScenePreference::Omitted,
-            ..Default::default()
-        },
-    )
-    .map_err(|e| e.to_string())?;
+    };
+    let render = RenderConfig {
+        present_mode: present,
+        validation,
+        demo_scene: DemoScenePreference::Omitted,
+        ..Default::default()
+    };
+    let mut presentation = crate::presentation::Presentation::without_capture(shell, render)?;
+    let (app, renderer, _) = presentation.parts();
     // THE SECOND SCENE'S PROOF, leg 1 (the design's §7): the
     // garage content is attached through the SAME public
     // attach_scene the corner uses — no construction preference,

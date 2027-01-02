@@ -6,6 +6,29 @@ pub(super) use gltf::{MAX_SOURCE_BYTES as MAX_MESH_BYTES, admitted_mesh_envelope
 use std::path::PathBuf;
 
 impl Hub {
+    pub(super) fn assign_collider(&mut self) {
+        let Screen::Project(state) = &mut self.screen else {
+            return;
+        };
+        if let Some(why) = super::structural_edit_refusal(state) {
+            self.error = Some(why.into());
+            return;
+        }
+        if state.inspector.is_active() || state.edit.grounded() {
+            self.error = Some("Finish editing and select artwork first.".into());
+            return;
+        }
+        let Some(id) = state.outliner.selected() else {
+            self.error = Some("Select artwork first.".into());
+            return;
+        };
+        self.error = state
+            .service
+            .assign_collider(id)
+            .err()
+            .map(|e| e.to_string());
+    }
+
     /// M5: opens the import form — the modal path entry for the
     /// glTF file. The never-fight contract gates the open exactly
     /// as play is gated: an in-flight drag owns the working
@@ -14,7 +37,7 @@ impl Hub {
     /// names the correction path in the error line). Unreachable
     /// while playing (the play surface's button row offers no
     /// Import), guarded anyway.
-    pub(super) fn open_import_form(&mut self) {
+    pub(super) fn open_import_form(&mut self, pusher: bool) {
         let Screen::Project(state) = &mut self.screen else {
             return;
         };
@@ -30,6 +53,7 @@ impl Hub {
             return;
         }
         self.error = None;
+        state.importing_pusher = pusher;
         state.import = Some(PathField::default());
     }
 
@@ -96,6 +120,27 @@ impl Hub {
                 return;
             }
         };
+        if state.importing_pusher {
+            let result = state
+                .outliner
+                .selected()
+                .ok_or_else(|| "Select a box for the player first.".to_owned())
+                .and_then(|id| {
+                    state
+                        .service
+                        .import_pusher(id, &source)
+                        .map_err(String::from)
+                });
+            if let Err(why) = result {
+                self.error = Some(why);
+                self.refocus_path_field();
+                return;
+            }
+            state.import = None;
+            state.composition.stale = true;
+            self.error = None;
+            return;
+        }
         let (candidate, envelope) = match gltf::import_for_store(&source) {
             Ok((program, envelope)) => (expanded_vertices(&program), envelope),
             Err(refusal) => {
@@ -104,11 +149,14 @@ impl Hub {
                 return;
             }
         };
-        if let Err(refusal) = state.check_import_preview(&envelope, candidate, limit) {
-            self.error = Some(format!("Import the mesh. {refusal}"));
-            self.refocus_path_field();
-            return;
-        }
+        let target = match state.check_import_preview(&envelope, candidate, limit) {
+            Ok(target) => target,
+            Err(refusal) => {
+                self.error = Some(format!("Import the mesh. {refusal}"));
+                self.refocus_path_field();
+                return;
+            }
+        };
         let reference = match state
             .service
             .register_asset(AssetKind::StaticMesh, envelope)
@@ -120,25 +168,11 @@ impl Hub {
                 return;
             }
         };
-        // P0-EDITOR-2 (the owner's finding 4): the attach addresses
-        // the SELECTION — the outliner's stable id, falling back to
-        // the document's first object when nothing is selected (the
-        // D2 compatibility view's own target, the M5 flow's born
-        // crate; the empty scene takes the service's explicit
-        // refusal at the door).
-        let target = state
-            .outliner
-            .selected()
-            .or_else(|| state.service.objects().first().map(|object| object.id));
-        let attach = match target {
-            Some(target) => state.service.attach_asset(target, reference),
-            None => Err(crate::app::ServiceError::Refusal(
-                "the empty scene holds no object to reference assets on — create an \
-                 object first"
-                    .to_owned(),
-            )),
-        };
-        if let Err(error) = attach {
+        // Exact repairs need only the verified store publication, even
+        // when the target inherits its reference from a definition.
+        if let Some(id) = target
+            && let Err(error) = state.service.attach_asset(id, reference)
+        {
             self.error = Some(format!("Attach the mesh reference. {error}"));
             self.refocus_path_field();
             return;

@@ -153,9 +153,11 @@ impl Hub {
                     play: None,
                     preview_shadows: false,
                     import: None,
+                    importing_pusher: false,
                     bind: None,
                     bind_presets: None,
                     composition: Composition {
+                        player: None,
                         placed_vertices: None,
                         placed: Vec::new(),
                         stale: true,
@@ -336,6 +338,11 @@ impl Hub {
         }
     }
 
+    /// Even a failed presentation can hold the project's writer lock.
+    pub(super) fn finish_window(&mut self, result: Result<(), String>) -> Result<(), String> {
+        window_outcome(result, self.close_project())
+    }
+
     pub(super) fn close_project(&mut self) -> Result<(), String> {
         if let Screen::Project(state) = std::mem::replace(&mut self.screen, Screen::Home) {
             state
@@ -344,5 +351,16 @@ impl Hub {
                 .map_err(|error| format!("Close project failed. {error}"))?;
         }
         Ok(())
+    }
+}
+
+pub(super) fn window_outcome(
+    result: Result<(), String>,
+    close: Result<(), String>,
+) -> Result<(), String> {
+    match (result, close) {
+        (Err(primary), Err(cleanup)) => Err(format!("{primary}\n{cleanup}")),
+        (Ok(()), close) => close,
+        (result, Ok(())) => result,
     }
 }

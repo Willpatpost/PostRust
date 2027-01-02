@@ -335,14 +335,16 @@ pub(super) fn configure_writable(
     const TRANSITION_RETRY_PAUSE: Duration = Duration::from_millis(10);
     conn.busy_timeout(Duration::ZERO)
         .map_err(|e| sqlite_err("clear busy_timeout", e))?;
-    let mut deadline = None;
+    let mut first_busy = None;
     let mode: String = loop {
         let attempt = conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0));
         match attempt {
             Ok(mode) => break mode,
             Err(error) if is_busy(&error) => {
-                let until = deadline.get_or_insert_with(|| Instant::now() + config.busy_timeout);
-                let remaining = until.saturating_duration_since(Instant::now());
+                // Count elapsed time from the first collision. No absolute
+                // deadline needs to fit the platform's Instant range.
+                let start = first_busy.get_or_insert_with(Instant::now);
+                let remaining = config.busy_timeout.saturating_sub(start.elapsed());
                 if remaining.is_zero() {
                     return Err(sqlite_err_or_contention("set journal_mode", error));
                 }

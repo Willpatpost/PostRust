@@ -42,11 +42,10 @@
 //!   whole-file read produced — the tool's last O(file) resident
 //!   allocation, retired).
 //! * **Usable only after verification**: [`verify_backup`] re-reads
-//!   the manifest, re-validates the captured chain (the actual
-//!   canonical-chain validation, read-only), re-hashes the journal,
-//!   RE-SCANS it (the last committed transaction and the byte length
-//!   must match the binding), and then RESTORES the pair into an
-//!   isolated scratch directory and runs the real B4 recovery
+//!   the manifest and copies the pair into an isolated scratch
+//!   directory. There it validates the chain, hashes and re-scans the
+//!   journal (including last committed transaction and byte length),
+//!   checks the asset inventory and runs the real B4 recovery
 //!   ([`SessionCrossing::recover_at`]) over it. A set is never
 //!   reported usable before that succeeds. The readback establishes
 //!   USABILITY (logical coherence on this machine) — never
@@ -840,7 +839,7 @@ fn encode_asset_section(enc: &mut Encoder, assets: &AssetSection) {
     enc.write_count(assets.references.len());
     for reference in &assets.references {
         enc.write_bytes(reference.identity.as_bytes());
-        enc.write_u64(asset_kind_discriminant(reference.kind));
+        enc.write_u64(reference.kind.discriminant());
         enc.write_u64(reference.length);
     }
     encode_inventory_scope(enc, assets.scope);
@@ -860,39 +859,8 @@ fn encode_inventory_scope(enc: &mut Encoder, scope: AssetInventoryScope) {
     }
 }
 
-/// (FA-11) The asset pipeline kind's wire discriminant — the scene's
-/// own `AssetKind` discriminant contract (StaticMesh is 0,
-/// SkinnedMesh is 1 — the R4-1b skin pipeline's kind). Local
-/// and EXHAUSTIVE over the enum: a future admitted kind breaks this
-/// match at compile time, so the manifest's form cannot drift from
-/// the scene's (a pub export on `AssetKind` is queued with the
-/// document lane for the single-source form). The SkinnedMesh arm
-/// is the R4-1b skin-admission lane's compile-forced completion —
-/// the kind's discriminant rides the manifest unchanged in form,
-/// and no backup behavior moves (the existing StaticMesh pins and
-/// batteries are byte-untouched). The CookedTexture arm is the
-/// overnight B2+B7 envelope lane's compile-forced completion — the
-/// same discipline: the discriminant (2) rides the manifest
-/// unchanged in form, the asset-inclusive backup/restore treats the
-/// envelope as opaque content-addressed bytes (the store's stance),
-/// and no backup behavior moves.
-fn asset_kind_discriminant(kind: AssetKind) -> u64 {
-    match kind {
-        AssetKind::StaticMesh => 0,
-        AssetKind::SkinnedMesh => 1,
-        AssetKind::CookedTexture => 2,
-    }
-}
-
-/// (FA-11) The decode side — fail-closed on every value the scene's
-/// own decoder refuses.
 fn asset_kind_from_discriminant(value: u64) -> Option<AssetKind> {
-    match value {
-        0 => Some(AssetKind::StaticMesh),
-        1 => Some(AssetKind::SkinnedMesh),
-        2 => Some(AssetKind::CookedTexture),
-        _ => None,
-    }
+    AssetKind::from_discriminant(value).ok()
 }
 
 /// (PERSIST-02, FA-11) The bound-provenance section's decode — the
@@ -1489,7 +1457,11 @@ pub fn backup_campaign(
         bound,
         assets,
     };
+    #[cfg(feature = "crash-test-seams")]
+    crate::interrupt_publication("before-manifest");
     let directory_sync = write_manifest(output_dir, &manifest)?;
+    #[cfg(feature = "crash-test-seams")]
+    crate::interrupt_publication("after-manifest");
     // (6) Usable only after the verification: the isolated scratch
     // restoration and the real B4 recovery.
     verify_backup(output_dir)?;
@@ -1576,6 +1548,49 @@ thread_local! {
     };
 }
 
+fn is_redirected(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT includes directory junctions.
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.is_symlink()
+    }
+}
+
+// A portable set must supply each artifact itself. Check the assets
+// directory separately, since symlink_metadata only inspects the leaf.
+fn captured_entry(path: &Path) -> Result<fs::Metadata, BackupError> {
+    let metadata = fs::symlink_metadata(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            BackupError::Incomplete {
+                detail: format!("missing backup entry {}", path.display()),
+            }
+        } else {
+            io_err("inspect the backup entry", path, e)
+        }
+    })?;
+    if is_redirected(&metadata) {
+        return Err(BackupError::Layout {
+            detail: format!("redirected backup entry {}", path.display()),
+        });
+    }
+    Ok(metadata)
+}
+
+fn captured_file(path: &Path) -> Result<fs::Metadata, BackupError> {
+    let metadata = captured_entry(path)?;
+    if !metadata.is_file() {
+        return Err(BackupError::Incomplete {
+            detail: format!("expected a regular backup file at {}", path.display()),
+        });
+    }
+    Ok(metadata)
+}
+
 /// (FA-15) The bounded manifest read — the metadata-first refusal
 /// and the capped stream, the [`engine_persist::journal`] reader's
 /// own discipline at the manifest's derived bound: the stat refuses
@@ -1597,8 +1612,7 @@ fn read_manifest_bytes(manifest_path: &Path) -> Result<Vec<u8>, BackupError> {
             manifest_path.display()
         ),
     };
-    let metadata =
-        fs::metadata(manifest_path).map_err(|e| io_err("stat the manifest", manifest_path, e))?;
+    let metadata = captured_file(manifest_path)?;
     if metadata.len() > MANIFEST_MAX_FILE_BYTES {
         return Err(oversize(metadata.len()));
     }
@@ -1854,7 +1868,7 @@ fn hash_asset_file(path: &Path) -> Result<(Hash, u64), std::io::Error> {
 /// the ordinary recovery, and a manifest that contradicts the
 /// captured database's binding state is refused as incoherent.
 pub fn verify_backup(backup_dir: &Path) -> Result<ChainSummary, BackupError> {
-    Ok(verify_set(backup_dir)?.0)
+    Ok(verify_set(backup_dir, false)?.0)
 }
 
 /// (PERSIST-02) The verification core: the full
@@ -1862,210 +1876,17 @@ pub fn verify_backup(backup_dir: &Path) -> Result<ChainSummary, BackupError> {
 /// alongside the summary so the explicit restore ([`restore_backup`])
 /// reuses the SAME verified bindings (provenance, campaign, the
 /// logical root) without a second decode-and-trust.
-fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError> {
+fn verify_set(backup_dir: &Path, restoring: bool) -> Result<(ChainSummary, Manifest), BackupError> {
     let manifest_path = backup_dir.join(MANIFEST_FILE);
-    if !manifest_path.is_file() {
-        return Err(BackupError::Incomplete {
-            detail: format!(
-                "no manifest at {} — the capture never completed (the manifest is written last)",
-                manifest_path.display()
-            ),
-        });
-    }
     let bytes = read_manifest_bytes(&manifest_path)?;
     let manifest = decode_manifest(&bytes)?;
     let backup_db = backup_dir.join(BACKUP_DB);
-    if !backup_db.is_file() {
-        return Err(BackupError::Incomplete {
-            detail: "the captured database is absent".to_owned(),
-        });
-    }
     let backup_journal = backup_dir.join(BACKUP_JOURNAL);
-    if !backup_journal.is_file() {
-        return Err(BackupError::Incomplete {
-            detail: "the captured journal is absent".to_owned(),
-        });
-    }
-    // The bindings: the actual chain validation and the journal hash.
-    let mut audit = SqliteMedium::open_read_only(&backup_db).map_err(BackupError::Medium)?;
-    let summary = audit.validate().map_err(BackupError::Medium)?;
-    drop(audit);
-    if summary.head != manifest.head || summary.records != manifest.records {
+    captured_file(&backup_db)?;
+    if captured_file(&backup_journal)?.len() != manifest.journal_bytes {
         return Err(BackupError::Incoherent {
-            detail: format!(
-                "the captured chain (head {}, {} records) does not match the manifest \
-                 (head {}, {} records) — a tampered database or a mixed-time pairing",
-                summary.head, summary.records, manifest.head, manifest.records
-            ),
+            detail: "the captured journal length differs from the manifest".to_owned(),
         });
-    }
-    // (PERSIST-02) THE BINDING-STATE CROSS-CHECK: the manifest's
-    // bound claim must equal the captured database's actual
-    // canonical-binding state — the detection that selects the
-    // scanner and the recovery posture. A version-3 manifest over a
-    // bound database is a mixed-time pairing (no legitimate such set
-    // exists: the pre-PERSIST-02 tool always refused a bound capture
-    // at the legacy scanner); a version-4 manifest whose provenance
-    // disagrees with the installed binding is a foreign or
-    // mixed-time pairing; a version-4 manifest over a legacy
-    // database has no provenance to validate against.
-    let detected = detect_bound_binding(&backup_db)?;
-    match (&manifest.bound, &detected) {
-        (None, None) => {}
-        (Some(provenance), Some(detected)) => {
-            if provenance.founding != detected.founding
-                || provenance.root_id != detected.root_id
-                || !engine_persist::reclaim::JournalRootBinding::equivalent_location_descriptors(
-                    &provenance.logical_root,
-                    &detected.location,
-                )
-            {
-                return Err(BackupError::Incoherent {
-                    detail: "the manifest's bound provenance does not match the captured \
-                             database's installed journal-root binding — a foreign or \
-                             mixed-time pairing"
-                        .to_owned(),
-                });
-            }
-        }
-        (Some(_), None) => {
-            return Err(BackupError::Incoherent {
-                detail: "the manifest claims a bound campaign but the captured database \
-                         holds no journal-root binding — a mixed-time pairing"
-                    .to_owned(),
-            });
-        }
-        (None, Some(_)) => {
-            return Err(BackupError::Incoherent {
-                detail: "the captured database holds a canonical journal-root binding the \
-                         legacy (version-3) manifest does not describe — a bound set captured \
-                         through a tool that could not verify it, or a mixed-time pairing"
-                    .to_owned(),
-            });
-        }
-    }
-    // The bindings: the actual chain validation and the journal hash
-    // (CA-18: streamed through one bounded buffer — the same digest
-    // the whole-file read produced, never the file-sized Vec).
-    let (journal_sha256, journal_bytes) =
-        engine_persist::journal::hash_journal_file(&backup_journal).map_err(|error| {
-            BackupError::Incoherent {
-                detail: error.to_string(),
-            }
-        })?;
-    if journal_sha256 != manifest.journal_sha256 {
-        return Err(BackupError::Incoherent {
-            detail: "the captured journal does not hash to the manifest's binding \
-                     — a tampered journal or a mixed-time pairing"
-                .to_owned(),
-        });
-    }
-    // The complete §6.2 bindings (the review corrective): the journal
-    // RE-SCAN — the last committed transaction and the byte length
-    // must match the manifest's binding (a parse of the actual
-    // journal, not just its hash). (PERSIST-02) The scanner is the
-    // one the detected binding selected — the identity-checked bound
-    // scan for a bound set (a legacy, foreign, or corrupt bound
-    // header refuses here), the ordinary legacy scan otherwise.
-    if scan_last_committed(&backup_journal, detected.as_ref())? != manifest.last_committed_tx {
-        return Err(BackupError::Incoherent {
-            detail: "the captured journal's last committed transaction does not \
-                     match the manifest's binding — a tampered journal"
-                .to_owned(),
-        });
-    }
-    if journal_bytes != manifest.journal_bytes {
-        return Err(BackupError::Incoherent {
-            detail: "the captured journal's length does not match the manifest's \
-                     binding — a tampered journal"
-                .to_owned(),
-        });
-    }
-    // The boundary evidence: the capture path always records the
-    // enforced offline boundary — a hand-crafted manifest without it
-    // is refused (the set was not captured through the discipline).
-    if !manifest.checkpointed || !manifest.journal_locked || !manifest.head_stable {
-        return Err(BackupError::ManifestCorrupt {
-            detail: "the manifest's boundary evidence is absent — the set was not \
-                     captured through the offline boundary discipline"
-                .to_owned(),
-        });
-    }
-    // (FA-11) THE ASSET COMPLETENESS ORACLE: a version-5 set's
-    // inventory must EQUAL the inventory re-derived from the
-    // captured database (the same enumeration the capture ran —
-    // head-bound, scope-tagged, canonically ordered), and every
-    // payload must verify FROM THE BACKUP ALONE (present, within
-    // the asset store's own bound, exactly the recorded length,
-    // hashing to the identity the scene recorded). A missing
-    // payload is an incomplete set; a truncated, substituted, or
-    // unexpected reference is an incoherent one — both actionable,
-    // before any caller trusts the recovered project.
-    if let Some(assets) = &manifest.assets {
-        let inventory = referenced_assets_in_captured_db(&backup_db).map_err(|detail| {
-            BackupError::Incoherent {
-                detail: format!(
-                    "the captured database's referenced-asset inventory does not read: {detail}"
-                ),
-            }
-        })?;
-        if inventory.head != Some(manifest.head) {
-            return Err(BackupError::Incoherent {
-                detail: "the manifest's asset inventory binds a different chain head than \
-                         the set's — a mixed-time pairing"
-                    .to_owned(),
-            });
-        }
-        if inventory.scope != assets.scope
-            || inventory.references.len() != assets.references.len()
-            || inventory
-                .references
-                .iter()
-                .zip(&assets.references)
-                .any(|(expected, recorded)| {
-                    expected.hash != recorded.identity || expected.kind != recorded.kind
-                })
-        {
-            return Err(BackupError::Incoherent {
-                detail: "the manifest's asset inventory does not match the captured \
-                         database's referenced assets — a tampered manifest or a \
-                         mixed-time pairing"
-                    .to_owned(),
-            });
-        }
-        for reference in &assets.references {
-            let payload = backup_dir.join(ASSETS_DIR).join(reference.identity.hex());
-            let metadata = fs::metadata(&payload).map_err(|e| {
-                if e.kind() == std::io::ErrorKind::NotFound {
-                    BackupError::Incomplete {
-                        detail: format!(
-                            "the captured asset {} is absent from the set",
-                            reference.identity
-                        ),
-                    }
-                } else {
-                    io_err("stat the captured asset", &payload, e)
-                }
-            })?;
-            if metadata.len() != reference.length {
-                return Err(BackupError::Incoherent {
-                    detail: format!(
-                        "the captured asset {} is {} bytes — the manifest binds {} \
-                         (a truncated or substituted payload)",
-                        reference.identity,
-                        metadata.len(),
-                        reference.length
-                    ),
-                });
-            }
-            let (observed, hashed) = hash_asset_file(&payload)
-                .map_err(|e| io_err("hash the captured asset", &payload, e))?;
-            if observed != reference.identity || hashed != reference.length {
-                return Err(BackupError::Asset(AssetError::Corrupt {
-                    hash: reference.identity,
-                }));
-            }
-        }
     }
     // The restoration: an isolated scratch environment (never the
     // source, never a live campaign directory) and the real B4
@@ -2138,7 +1959,7 @@ fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError
             }
         }
     };
-    let restoration = (|| -> Result<(), BackupError> {
+    let restoration = (|| -> Result<ChainSummary, BackupError> {
         let scratch_db = scratch.join(BACKUP_DB);
         let scratch_journal = scratch.join(BACKUP_JOURNAL);
         // (ITEM 6, the Windows CI corrective) The scratch copies are
@@ -2159,6 +1980,16 @@ fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError
             .map_err(|e| io_err("claim the scratch journal", &scratch_journal, e))?;
         copy_into_synced(&backup_journal, &mut scratch_journal_file)
             .map_err(|e| io_err("restore the journal into the scratch", &scratch_journal, e))?;
+        drop((scratch_database, scratch_journal_file));
+        // Audit the same pair recovery will open. A SQLite connection
+        // beside the archive could see an unrelated WAL or create sidecars.
+        let summary = verify_captured_pair(
+            backup_dir,
+            &scratch_db,
+            &scratch_journal,
+            &manifest,
+            restoring,
+        )?;
         // (PERSIST-02) The recovery posture the detected binding
         // selected: a LEGACY set through the ordinary recovery
         // (unchanged — the scratch pair is exactly the shape it
@@ -2195,11 +2026,203 @@ fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError
                 drop(crossing);
             }
         }
-        Ok(())
+        Ok(summary)
     })();
     let _ = fs::remove_dir_all(&scratch);
-    restoration?;
-    Ok((summary, manifest))
+    Ok((restoration?, manifest))
+}
+
+fn verify_captured_pair(
+    backup_dir: &Path,
+    db: &Path,
+    journal: &Path,
+    manifest: &Manifest,
+    restoring: bool,
+) -> Result<ChainSummary, BackupError> {
+    // The bindings: the actual chain validation and the journal hash.
+    let mut audit = SqliteMedium::open_read_only(db).map_err(BackupError::Medium)?;
+    let summary = audit.validate().map_err(BackupError::Medium)?;
+    drop(audit);
+    if summary.head != manifest.head || summary.records != manifest.records {
+        return Err(BackupError::Incoherent {
+            detail: format!(
+                "the captured chain (head {}, {} records) does not match the manifest \
+                 (head {}, {} records) — a tampered database or a mixed-time pairing",
+                summary.head, summary.records, manifest.head, manifest.records
+            ),
+        });
+    }
+    // (PERSIST-02) THE BINDING-STATE CROSS-CHECK: the manifest's
+    // bound claim must equal the captured database's actual
+    // canonical-binding state — the detection that selects the
+    // scanner and the recovery posture. A version-3 manifest over a
+    // bound database is a mixed-time pairing (no legitimate such set
+    // exists: the pre-PERSIST-02 tool always refused a bound capture
+    // at the legacy scanner); a version-4 manifest whose provenance
+    // disagrees with the installed binding is a foreign or
+    // mixed-time pairing; a version-4 manifest over a legacy
+    // database has no provenance to validate against.
+    let detected = detect_bound_binding(db)?;
+    match (&manifest.bound, &detected) {
+        (None, None) => {}
+        (Some(provenance), Some(detected)) => {
+            if provenance.founding != detected.founding
+                || provenance.root_id != detected.root_id
+                || !engine_persist::reclaim::JournalRootBinding::equivalent_location_descriptors(
+                    &provenance.logical_root,
+                    &detected.location,
+                )
+            {
+                return Err(BackupError::Incoherent {
+                    detail: "the manifest's bound provenance does not match the captured \
+                             database's installed journal-root binding — a foreign or \
+                             mixed-time pairing"
+                        .to_owned(),
+                });
+            }
+        }
+        (Some(_), None) => {
+            return Err(BackupError::Incoherent {
+                detail: "the manifest claims a bound campaign but the captured database \
+                         holds no journal-root binding — a mixed-time pairing"
+                    .to_owned(),
+            });
+        }
+        (None, Some(_)) => {
+            return Err(BackupError::Incoherent {
+                detail: "the captured database holds a canonical journal-root binding the \
+                         legacy (version-3) manifest does not describe — a bound set captured \
+                         through a tool that could not verify it, or a mixed-time pairing"
+                    .to_owned(),
+            });
+        }
+    }
+    // The bindings: the actual chain validation and the journal hash
+    // (CA-18: streamed through one bounded buffer — the same digest
+    // the whole-file read produced, never the file-sized Vec).
+    let (journal_sha256, journal_bytes) = engine_persist::journal::hash_journal_file(journal)
+        .map_err(|error| BackupError::Incoherent {
+            detail: error.to_string(),
+        })?;
+    if journal_sha256 != manifest.journal_sha256 {
+        return Err(BackupError::Incoherent {
+            detail: "the captured journal does not hash to the manifest's binding \
+                     — a tampered journal or a mixed-time pairing"
+                .to_owned(),
+        });
+    }
+    // The complete §6.2 bindings (the review corrective): the journal
+    // RE-SCAN — the last committed transaction and the byte length
+    // must match the manifest's binding (a parse of the actual
+    // journal, not just its hash). (PERSIST-02) The scanner is the
+    // one the detected binding selected — the identity-checked bound
+    // scan for a bound set (a legacy, foreign, or corrupt bound
+    // header refuses here), the ordinary legacy scan otherwise.
+    if scan_last_committed(journal, detected.as_ref())? != manifest.last_committed_tx {
+        return Err(BackupError::Incoherent {
+            detail: "the captured journal's last committed transaction does not \
+                     match the manifest's binding — a tampered journal"
+                .to_owned(),
+        });
+    }
+    if journal_bytes != manifest.journal_bytes {
+        return Err(BackupError::Incoherent {
+            detail: "the captured journal's length does not match the manifest's \
+                     binding — a tampered journal"
+                .to_owned(),
+        });
+    }
+    // The boundary evidence: the capture path always records the
+    // enforced offline boundary — a hand-crafted manifest without it
+    // is refused (the set was not captured through the discipline).
+    if !manifest.checkpointed || !manifest.journal_locked || !manifest.head_stable {
+        return Err(BackupError::ManifestCorrupt {
+            detail: "the manifest's boundary evidence is absent — the set was not \
+                     captured through the offline boundary discipline"
+                .to_owned(),
+        });
+    }
+    // (FA-11) THE ASSET COMPLETENESS ORACLE: a version-5 set's
+    // inventory must EQUAL the inventory re-derived from the
+    // captured database (the same enumeration the capture ran —
+    // head-bound, scope-tagged, canonically ordered), and every
+    // payload must verify FROM THE BACKUP ALONE (present, within
+    // the asset store's own bound, exactly the recorded length,
+    // hashing to the identity the scene recorded). A missing
+    // payload is an incomplete set; a truncated, substituted, or
+    // unexpected reference is an incoherent one — both actionable,
+    // before any caller trusts the recovered project.
+    if let Some(assets) = &manifest.assets {
+        let inventory =
+            referenced_assets_in_captured_db(db).map_err(|detail| BackupError::Incoherent {
+                detail: format!(
+                    "the captured database's referenced-asset inventory does not read: {detail}"
+                ),
+            })?;
+        if inventory.head != Some(manifest.head) {
+            return Err(BackupError::Incoherent {
+                detail: "the manifest's asset inventory binds a different chain head than \
+                         the set's — a mixed-time pairing"
+                    .to_owned(),
+            });
+        }
+        if inventory.scope != assets.scope
+            || inventory.references.len() != assets.references.len()
+            || inventory
+                .references
+                .iter()
+                .zip(&assets.references)
+                .any(|(expected, recorded)| {
+                    expected.hash != recorded.identity || expected.kind != recorded.kind
+                })
+        {
+            return Err(BackupError::Incoherent {
+                detail: "the manifest's asset inventory does not match the captured \
+                         database's referenced assets — a tampered manifest or a \
+                         mixed-time pairing"
+                    .to_owned(),
+            });
+        }
+        let dir = backup_dir.join(ASSETS_DIR);
+        if !captured_entry(&dir)?.is_dir() {
+            return Err(BackupError::Incomplete {
+                detail: format!("expected an assets directory at {}", dir.display()),
+            });
+        }
+        for reference in &assets.references {
+            let payload = dir.join(reference.identity.hex());
+            let metadata = captured_file(&payload)?;
+            if metadata.len() != reference.length {
+                return Err(BackupError::Incoherent {
+                    detail: format!(
+                        "the captured asset {} is {} bytes — the manifest binds {} \
+                         (a truncated or substituted payload)",
+                        reference.identity,
+                        metadata.len(),
+                        reference.length
+                    ),
+                });
+            }
+            let (observed, hashed) = hash_asset_file(&payload)
+                .map_err(|e| io_err("hash the captured asset", &payload, e))?;
+            if observed != reference.identity || hashed != reference.length {
+                return Err(BackupError::Asset(AssetError::Corrupt {
+                    hash: reference.identity,
+                }));
+            }
+        }
+    } else if restoring {
+        // Historical pair-only sets can verify without art. Installing
+        // such a project still requires every referenced asset.
+        let inventory =
+            referenced_assets_in_captured_db(db).map_err(|detail| BackupError::Incoherent {
+                detail: format!("cannot read the captured asset inventory: {detail}"),
+            })?;
+        if let Some(first) = inventory.references.first() {
+            return Err(BackupError::Asset(AssetError::Missing { hash: first.hash }));
+        }
+    }
+    Ok(summary)
 }
 
 /// (PERSIST-02) Reads a set's bound provenance from its manifest —
@@ -2214,14 +2237,6 @@ fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError
 /// binding and proves the pair recoverable).
 pub fn read_bound_provenance(backup_dir: &Path) -> Result<Option<BoundSetProvenance>, BackupError> {
     let manifest_path = backup_dir.join(MANIFEST_FILE);
-    if !manifest_path.is_file() {
-        return Err(BackupError::Incomplete {
-            detail: format!(
-                "no manifest at {} — the capture never completed (the manifest is written last)",
-                manifest_path.display()
-            ),
-        });
-    }
     let bytes = read_manifest_bytes(&manifest_path)?;
     Ok(decode_manifest(&bytes)?.bound)
 }
@@ -2254,14 +2269,6 @@ pub fn read_asset_inventory(
     backup_dir: &Path,
 ) -> Result<Option<CapturedAssetInventory>, BackupError> {
     let manifest_path = backup_dir.join(MANIFEST_FILE);
-    if !manifest_path.is_file() {
-        return Err(BackupError::Incomplete {
-            detail: format!(
-                "no manifest at {} — the capture never completed (the manifest is written last)",
-                manifest_path.display()
-            ),
-        });
-    }
     let bytes = read_manifest_bytes(&manifest_path)?;
     Ok(decode_manifest(&bytes)?
         .assets
@@ -2303,7 +2310,8 @@ pub fn read_asset_inventory(
 /// * The copies follow the capture's own (CA-20) discipline: each
 ///   artifact flushes through the write handle that wrote it, and
 ///   each destination directory entry is flushed after — a
-///   completed restore is power-loss-durable publication, and any
+///   completed restore records successful flushes at those boundaries.
+///   Physical power-loss behavior depends on the storage stack. Any
 ///   flush refusal is the typed [`BackupError::Durability`]
 ///   failure, never a swallowed `let _`.
 ///
@@ -2321,32 +2329,8 @@ pub fn restore_backup(
     // (0) The set must be USABLE first — the full verification,
     // including the isolated scratch recovery. Its decoded manifest
     // (the verified provenance) authorizes the destination below.
-    let (_summary, manifest) = verify_set(backup_dir)?;
-    // (FA-11) THE EXPLICIT COMPLETENESS SEMANTICS: a version-3/4
-    // manifest predates asset capture — its set carries the pair
-    // only. A restore of such a set whose captured database
-    // references assets refuses TYPED (`AssetError::Missing`, the
-    // first referenced identity named) BEFORE any output is
-    // created: the caller never receives a recovered project whose
-    // art is silently absent. A set whose captured database
-    // references nothing restores as the pair it is.
-    let asset_section = match &manifest.assets {
-        None => {
-            let inventory = referenced_assets_in_captured_db(&backup_dir.join(BACKUP_DB)).map_err(
-                |detail| BackupError::Incoherent {
-                    detail: format!(
-                        "the captured database's referenced-asset inventory does not \
-                             read: {detail}"
-                    ),
-                },
-            )?;
-            if let Some(first) = inventory.references.first() {
-                return Err(BackupError::Asset(AssetError::Missing { hash: first.hash }));
-            }
-            None
-        }
-        Some(assets) => Some(assets),
-    };
+    let (_summary, manifest) = verify_set(backup_dir, true)?;
+    let asset_section = manifest.assets.as_ref();
     // (1) THE AUTHORIZED DESTINATION — decided BEFORE any output is
     // created. A bound set's one authorized root is its logical
     // bound root; anything else is the unsupported rebind, refused
@@ -2412,102 +2396,55 @@ pub fn restore_backup(
             ),
         });
     }
-    // (FA-11) THE ASSET DESTINATIONS — the project root the restored
-    // database lives in (the asset store's own layout: the service
-    // opens `<root>/store.db` and resolves `<root>/assets/<hex>`),
-    // every payload claimed exclusively beside the pair, all BEFORE
-    // the first byte is written. A pre-existing asset file under an
-    // identity is the never-quiet-overwrite rule; a pre-existing
-    // assets directory is tolerated (the per-file claims enforce
-    // exclusivity — the empty-directory shape a recreated project
-    // root presents).
-    let asset_root = db_destination
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let asset_destinations: Vec<PathBuf> = match asset_section {
-        Some(assets) => {
-            let dir = asset_root.join(ASSETS_DIR);
-            match fs::create_dir(&dir) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => {}
-                Err(e) => return Err(io_err("create the assets destination", &dir, e)),
+    // A restored project resolves assets beside the database. Never follow
+    // an existing assets link into another project. As for the pair itself,
+    // the caller must keep the destination tree quiescent during restore.
+    let assets_dir = asset_section.map(|_| containing_directory(db_destination).join(ASSETS_DIR));
+    let mut created_dir = None;
+    let mut asset_destinations = Vec::new();
+    if let (Some(assets), Some(dir)) = (asset_section, &assets_dir) {
+        match fs::create_dir(dir) {
+            Ok(()) => created_dir = Some(dir.as_path()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                require_restore_directory(dir)?;
             }
-            for reference in &assets.references {
-                let destination = dir.join(reference.identity.hex());
-                if destination.exists() {
-                    return Err(BackupError::Layout {
-                        detail: format!(
-                            "the asset destination {} already exists — refusing to \
-                             overwrite it",
-                            destination.display()
-                        ),
-                    });
-                }
-            }
+            Err(e) => return Err(io_err("create the assets destination", dir, e)),
+        }
+        asset_destinations.extend(
             assets
                 .references
                 .iter()
-                .map(|reference| dir.join(reference.identity.hex()))
-                .collect()
-        }
-        None => Vec::new(),
-    };
-    // Let the filesystem arbitrate aliases and concurrent creation.
-    // Claim both outputs before copying either payload.
-    let mut database = File::create_new(db_destination)
-        .map_err(|e| io_err("claim the database destination", db_destination, e))?;
-    let mut journal = match File::create_new(journal_destination) {
-        Ok(file) => file,
-        Err(error) => {
-            drop(database);
-            fs::remove_file(db_destination)
-                .map_err(|e| io_err("release the empty database destination", db_destination, e))?;
-            return Err(io_err(
-                "claim the journal destination",
-                journal_destination,
-                error,
-            ));
-        }
-    };
-    // (FA-11, BLOCKER 2) THE ASSET CLAIMS — every payload
-    // exclusively, after the pair's claims so a second-claim
-    // failure releases the first (the destination matrix's
-    // discipline, extended to the asset files). The refusal
-    // accounting removes ONLY the files THIS attempt successfully
-    // claimed — never the FAILED destination itself (a dangling
-    // symlink has exists() == false yet fails create_new; removing
-    // it would destroy a pre-existing object on a refusal, the
-    // never-touch law) — and every earlier successful claim is
-    // released (no leaks).
-    let mut asset_claims = Vec::with_capacity(asset_destinations.len());
-    let mut claimed_paths: Vec<&Path> = Vec::with_capacity(asset_destinations.len());
-    for destination in &asset_destinations {
-        match File::create_new(destination) {
-            Ok(file) => {
-                asset_claims.push(file);
-                claimed_paths.push(destination);
-            }
-            Err(error) => {
-                drop(database);
-                drop(journal);
-                drop(asset_claims);
-                let journal_cleanup = fs::remove_file(journal_destination);
-                let database_cleanup = fs::remove_file(db_destination);
-                journal_cleanup.map_err(|e| {
-                    io_err("release the journal destination", journal_destination, e)
-                })?;
-                database_cleanup
-                    .map_err(|e| io_err("release the database destination", db_destination, e))?;
-                for claimed in &claimed_paths {
-                    fs::remove_file(claimed)
-                        .map_err(|e| io_err("release the claimed asset", claimed, e))?;
-                }
-                return Err(io_err("claim the asset destination", destination, error));
-            }
-        }
+                .map(|reference| dir.join(reference.identity.hex())),
+        );
     }
+
+    // Record only successful exclusive claims. On any refusal drop all
+    // handles before cleanup, including on platforms that restrict unlink.
+    let mut created_files = Vec::with_capacity(2 + asset_destinations.len());
     let copied = (|| {
+        for destination in &asset_destinations {
+            if destination.exists() {
+                return Err(BackupError::Layout {
+                    detail: format!(
+                        "the asset destination {} already exists — refusing to overwrite it",
+                        destination.display()
+                    ),
+                });
+            }
+        }
+        let mut database = File::create_new(db_destination)
+            .map_err(|e| io_err("claim the database destination", db_destination, e))?;
+        created_files.push(db_destination);
+        let mut journal = File::create_new(journal_destination)
+            .map_err(|e| io_err("claim the journal destination", journal_destination, e))?;
+        created_files.push(journal_destination);
+        for destination in &asset_destinations {
+            // The exclusive placeholder reserves the name until rename.
+            // Do not retain one open descriptor per inventory entry.
+            File::create_new(destination)
+                .map_err(|e| io_err("claim the asset destination", destination, e))?;
+            created_files.push(destination.as_path());
+        }
         // Check after both claims so a destination that aliases the other
         // destination's sidecar is visible to the filesystem probe too.
         require_clear_restore_sidecars(db_destination, journal_destination)?;
@@ -2534,6 +2471,8 @@ pub fn restore_backup(
                     hash: reference.identity,
                 }));
             }
+            #[cfg(feature = "crash-test-seams")]
+            crate::interrupt_publication("before-asset");
             let publish = if FAIL_NEXT_ASSET_RENAME.with(|armed| armed.replace(false)) {
                 Err(std::io::Error::other(
                     "injected asset-publication rename failure (the SF 1 seam)",
@@ -2551,64 +2490,43 @@ pub fn restore_backup(
                 let _ = fs::remove_file(&staged);
             }
             publish.map_err(|e| io_err("publish the restored asset", destination, e))?;
+            #[cfg(feature = "crash-test-seams")]
+            crate::interrupt_publication("after-asset");
         }
+        #[cfg(feature = "crash-test-seams")]
+        crate::interrupt_publication("before-database");
         copy_into_synced(&backup_dir.join(BACKUP_DB), &mut database).map_err(|e| {
             classify_durability_failure("restore database copy flush", db_destination, e)
         })?;
+        #[cfg(feature = "crash-test-seams")]
+        crate::interrupt_publication("after-database");
         copy_into_synced(&backup_dir.join(BACKUP_JOURNAL), &mut journal).map_err(|e| {
             classify_durability_failure("restore journal copy flush", journal_destination, e)
         })
     })();
-    drop((database, journal, asset_claims));
-    if let Err(error) = copied {
-        // THE ACCOUNTING: every file THIS attempt created is removed
-        // — the pair, every asset payload, and the assets directory
-        // itself when the attempt created it.
-        let journal_cleanup = fs::remove_file(journal_destination);
-        let database_cleanup = fs::remove_file(db_destination);
-        let asset_cleanups: Vec<std::io::Result<()>> =
-            asset_destinations.iter().map(fs::remove_file).collect();
-        journal_cleanup
-            .map_err(|e| io_err("remove the partial journal", journal_destination, e))?;
-        database_cleanup.map_err(|e| io_err("remove the partial database", db_destination, e))?;
-        for (destination, cleanup) in asset_destinations.iter().zip(asset_cleanups) {
-            cleanup.map_err(|e| io_err("remove the partial asset", destination, e))?;
-        }
-        if !asset_destinations.is_empty() {
-            let _ = fs::remove_dir(asset_root.join(ASSETS_DIR));
-        }
-        return Err(error);
+    publish_restore_destinations(
+        copied,
+        &created_files,
+        assets_dir.as_deref(),
+        created_dir,
+        restore_sync,
+    )?;
+    #[cfg(feature = "crash-test-seams")]
+    crate::interrupt_publication("after-sync");
+    Ok(())
+}
+
+fn require_restore_directory(dir: &Path) -> Result<(), BackupError> {
+    let metadata =
+        fs::symlink_metadata(dir).map_err(|e| io_err("inspect the assets destination", dir, e))?;
+    if !metadata.is_dir() || is_redirected(&metadata) {
+        return Err(BackupError::Layout {
+            detail: format!(
+                "the assets destination {} must be a directory inside the project, without redirection",
+                dir.display()
+            ),
+        });
     }
-    // (4) The destination directory entries — flushed through the
-    // platform's real directory-sync arm, the same classified
-    // boundary the manifest rename uses — and the publication is
-    // ACCOUNTED: a sync refusal removes both files this attempt
-    // created (the all-or-nothing discipline the copy failures
-    // above already follow — a complete-but-unproven publication is
-    // never left behind for a retry to trip over), and a removal
-    // that itself fails is NAMED in the refusal, never silently
-    // swallowed (the caller learns exactly what remains on disk).
-    // (NOTE 6) The publication routes through the platform's real
-    // arm fronted by the test-only one-shot injected-failure seam —
-    // the deterministic leg that drives this accounted path through
-    // the PUBLIC restore_backup.
-    // (FA-11 + NOTE 6) An asset-bearing restore also flushes the
-    // restored assets directory's own entry (the payload renames
-    // inside it are durable only once the directory's entries are)
-    // — INSIDE the accounted publication sequence, so a refusal
-    // there is accounted exactly like a destination-parent refusal.
-    // The publication routes through the platform's real arm
-    // fronted by the test-only one-shot injected-failure seam — the
-    // deterministic leg that drives this accounted path through the
-    // PUBLIC restore_backup.
-    let assets_dir = (!asset_destinations.is_empty()).then(|| asset_root.join(ASSETS_DIR));
-    // EVERY file this attempt created, in the accounting's removal
-    // order (the journal and database first, then every asset
-    // payload) — the publication's refusal accounting removes them
-    // all.
-    let mut created_files: Vec<&Path> = vec![journal_destination, db_destination];
-    created_files.extend(asset_destinations.iter().map(|path| path.as_path()));
-    publish_restore_destinations(&created_files, assets_dir.as_deref(), restore_sync)?;
     Ok(())
 }
 
@@ -2625,62 +2543,55 @@ fn restore_sync(path: &Path) -> Result<DirectorySyncMethod, std::io::Error> {
     sync_directory(path)
 }
 
-/// (ITEM 6 — plan §2's restore staging discipline) The accounted
-/// destination-directory publication: both destination parents are
-/// flushed through the platform's real directory-sync arm, and a
-/// refusal at either boundary is accounted for — every file THIS
-/// attempt created is removed (the caller's pre-existing files were
-/// never touched: the claims were exclusive), with any removal that
-/// itself refuses folded into the typed [`BackupError::Durability`]
-/// detail so the caller knows precisely what to clean up before a
-/// retry.
-///
-/// SCOPE (the review's precision note): the cleanup removes by PATH,
-/// not identity — the destinations are this attempt's exclusively
-/// claimed paths, so a path that aliased another's file (the
-/// filesystem arbitrated the claims; the matrix battery proves the
-/// alias refuses) would remove its own claim; the `Err(other)`
-/// bypass arm is unreachable today (the seam's only failure
-/// classifies as Durability) and kept explicit rather than
-/// unwrapped; and the refusal-path cleanup does NOT directory-sync
-/// its own removals (a crash may resurrect a removed file — the
-/// refusal is the truth, the leftover is the operator's to see,
-/// never a silent success). The injected-sync integration leg
-/// drives this whole path through the PUBLIC [`restore_backup`].
+/// Sync the assets directory once, then the two destination parents. On
+/// failure remove only entries claimed here. Cleanup uses paths and is not
+/// itself crash-durable. Report every leftover alongside the primary error.
 fn publish_restore_destinations(
+    copied: Result<(), BackupError>,
     created_files: &[&Path],
     assets_dir: Option<&Path>,
+    created_dir: Option<&Path>,
     sync: impl FnMut(&Path) -> Result<DirectorySyncMethod, std::io::Error>,
 ) -> Result<(), BackupError> {
-    let (artifact, source) = match sync_restore_destinations(created_files, assets_dir, sync) {
-        Ok(()) => return Ok(()),
-        Err(BackupError::Durability { artifact, source }) => (artifact, source),
-        // Unreachable today (the seam's only failure path classifies
-        // as Durability); kept honest rather than unwrapped.
-        Err(other) => return Err(other),
+    let result = copied.and_then(|()| {
+        #[cfg(feature = "crash-test-seams")]
+        crate::interrupt_publication("before-sync");
+        // Successful copy implies both exclusive claims, in DB/journal order.
+        sync_restore_destinations(&created_files[..2], assets_dir, sync)
+    });
+    let Err(mut error) = result else {
+        return Ok(());
     };
-    let mut detail = source.to_string();
-    for created in created_files {
-        match fs::remove_file(created) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => detail.push_str(&format!(
-                "; the attempt's created file {} could not be removed ({e}) — the \
-                 caller must remove it before any retry",
-                created.display()
-            )),
+    let mut leftovers = String::new();
+    let mut account = |path: &Path, removed: std::io::Result<()>| {
+        if let Err(e) = removed
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            leftovers.push_str(&format!("; {} could not be removed ({e})", path.display()));
+        }
+    };
+    for path in created_files.iter().rev() {
+        account(path, fs::remove_file(path));
+    }
+    if let Some(dir) = created_dir {
+        account(dir, fs::remove_dir(dir));
+    }
+    if !leftovers.is_empty() {
+        match &mut error {
+            BackupError::Durability { source, .. }
+            | BackupError::Io { source, .. }
+            | BackupError::Asset(AssetError::Io { source, .. }) => {
+                *source = std::io::Error::new(source.kind(), format!("{source}{leftovers}"));
+            }
+            BackupError::Layout { detail } => detail.push_str(&leftovers),
+            _ => {
+                return Err(BackupError::Layout {
+                    detail: format!("{error}{leftovers}"),
+                });
+            }
         }
     }
-    // The assets DIRECTORY this attempt created goes with its
-    // payloads (best-effort, exactly like the copy-failure cleanup:
-    // an already-absent or non-empty directory is not an error).
-    if let Some(assets_dir) = assets_dir {
-        let _ = fs::remove_dir(assets_dir);
-    }
-    Err(BackupError::Durability {
-        artifact,
-        source: std::io::Error::new(source.kind(), detail),
-    })
+    Err(error)
 }
 
 /// The destination-directory syncs, in publication order (the
@@ -3167,7 +3078,9 @@ mod tests {
         std::fs::write(&journal_destination, b"journal bytes").unwrap();
         let created = [&db_destination as &Path, &journal_destination];
         let failure = publish_restore_destinations(
+            Ok(()),
             &created,
+            None,
             None,
             |_| -> Result<DirectorySyncMethod, std::io::Error> {
                 Err(std::io::Error::other("injected destination-sync failure"))
@@ -3201,7 +3114,9 @@ mod tests {
             std::fs::set_permissions(&stubborn, std::fs::Permissions::from_mode(0o500)).unwrap();
             let stubborn_created = [&stubborn_db as &Path, &stubborn_journal];
             let failure = publish_restore_destinations(
+                Ok(()),
                 &stubborn_created,
+                None,
                 None,
                 |_| -> Result<DirectorySyncMethod, std::io::Error> {
                     Err(std::io::Error::other("injected destination-sync failure"))

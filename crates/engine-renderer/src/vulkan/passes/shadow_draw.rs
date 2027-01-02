@@ -59,6 +59,9 @@ use std::mem::offset_of;
 use super::proxy_draw;
 use super::skinned_draw;
 
+// shadow_plane.wgsl uses 256 subpixels per texel across [-1, 1].
+const _: () = assert!(SHADOW_MAP_EXTENT * 256 / 2 == 131_072);
+
 /// The shadow map's depth format: D32_SFLOAT — one f32 per texel,
 /// exactly what the known-answer readback and `textureLoad`'s
 /// `texture_depth_2d` consume (no UNORM quantization between the
@@ -857,16 +860,17 @@ impl ShadowResources {
                 .create_graphics_pipelines(cache, &info)
                 .map_err(|error| RendererError::vk(error, "shadow depth pipeline"))?;
 
-            // The depth vertex entry reads only location 0. Retain its
-            // declared normal and UV inputs, both backed by the unused
-            // colour bytes, with no fetch past the 24-byte SceneVertex.
+            // SceneVertex has no surface normal. Its depth entry reads only position.
+            let world_stages = [ftypes::PipelineShaderStageCreateInfo {
+                p_name: c"vs_world".as_ptr(),
+                ..stages[0]
+            }];
             let world_bindings = [ftypes::VertexInputBindingDescription {
                 binding: 0,
                 stride: size_of::<crate::scene::SceneVertex>() as u32,
                 input_rate: ftypes::VertexInputRate::VERTEX,
             }];
-            let mut world_attributes = attributes;
-            world_attributes[2].offset = 12;
+            let world_attributes = [attributes[0]];
             let world_inputs = ftypes::PipelineVertexInputStateCreateInfo {
                 vertex_binding_description_count: world_bindings.len() as u32,
                 p_vertex_binding_descriptions: world_bindings.as_ptr(),
@@ -884,6 +888,7 @@ impl ShadowResources {
                 .create_graphics_pipelines(
                     cache,
                     &ftypes::GraphicsPipelineCreateInfo {
+                        p_stages: world_stages.as_ptr(),
                         p_vertex_input_state: &world_inputs,
                         p_rasterization_state: &world_rasterizer,
                         ..info

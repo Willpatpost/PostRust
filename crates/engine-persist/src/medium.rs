@@ -152,8 +152,9 @@ pub enum MediumError {
     /// A persisted object failed strict decoding (the Batch 1 typed
     /// error carried through).
     Format(SaveError),
-    /// A SQLite write or journal publication lock remained busy through
-    /// its acquisition timeout. The operation has made no write.
+    /// A SQLite write or journal publication lock timed out, or another
+    /// bootstrap advanced the campaign during lock acquisition. This
+    /// operation published no canonical write.
     Contention {
         /// What was contended and where.
         detail: String,

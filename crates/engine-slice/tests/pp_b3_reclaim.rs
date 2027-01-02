@@ -1729,7 +1729,7 @@ fn the_sqlite_provider_reclaims_with_transactional_atomicity() {
         "sqlite-reclaim",
     )
     .unwrap();
-    crossing.publish_snapshot(&spine, &director).unwrap();
+    let oldest = crossing.publish_snapshot(&spine, &director).unwrap();
     confirm_cycle(&mut crossing, &mut spine, &mut director, &far, &near);
     crossing
         .publish_checkpoint(&mut spine, &mut director, 10)
@@ -1742,10 +1742,40 @@ fn the_sqlite_provider_reclaims_with_transactional_atomicity() {
         .expect("the second checkpoint publishes");
     drop(spine);
     drop(director);
+    // Bind an independent SQLite reader before the writer starts. Check
+    // the actual retiring record and its content together on both sides
+    // of the transaction, rather than inferring visibility from a count.
+    use engine_persist::sqlite::compat::Connection;
+    let mut reader = Connection::open(dir.db()).unwrap();
+    let held = reader.transaction().unwrap();
+    let content = SqliteMedium::open_read_only(dir.db())
+        .unwrap()
+        .read_record(&oldest)
+        .unwrap()
+        .content_refs[0];
+    let present = |db: &Connection| -> (i64, i64) {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM records WHERE hash = ?1),
+                    EXISTS(SELECT 1 FROM objects WHERE hash = ?2)",
+            (oldest.as_bytes(), content.as_bytes()),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(present(&held), (1, 1));
     let reclamation = crossing
         .reclaim_checkpoint(&dir.journal(), 1)
         .expect("the sqlite reclamation completes");
     assert_eq!(reclamation.eligible_records, 3);
+    assert_eq!(present(&held), (1, 1), "held snapshot lost its bytes");
+    assert_eq!(present(&Connection::open(dir.db()).unwrap()), (0, 0));
+    held.commit().unwrap();
+    assert_eq!(
+        present(&reader),
+        (0, 0),
+        "stale read after snapshot release"
+    );
+    drop(reader);
     assert_eq!(
         reclamation.removed_objects, 6,
         "three record rows plus three object rows in one transaction"

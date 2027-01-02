@@ -15,7 +15,7 @@ use crate::encounter_events::{PresentationEvent, RayImpact};
 use crate::encounter_hud::CombatHud;
 use crate::encounter_visuals::EncounterVisuals;
 use crate::math;
-use crate::player_demo::DEMO_TICK_HZ;
+use crate::movement::MOVEMENT_HZ;
 
 #[derive(Default)]
 pub struct EncounterFrame {
@@ -89,9 +89,8 @@ impl EncounterFrame {
         let now = demo.tick_index();
         let round = demo.encounter.rounds;
         demo.encounter.presentation.drain(now, |tick, event| {
-            let age = Duration::from_secs_f64(
-                (now.saturating_sub(tick)) as f64 / f64::from(DEMO_TICK_HZ),
-            );
+            let age =
+                Duration::from_secs_f64((now.saturating_sub(tick)) as f64 / f64::from(MOVEMENT_HZ));
             if matches!(event, PresentationEvent::RoundStarted) {
                 self.sight = None;
             }

@@ -1,6 +1,49 @@
-//! Startup configuration for the four interactive player demos.
+//! Shared movement intent mapping and the demos' startup bindings.
 
+use crate::movement::LOOK_SENSITIVITY;
+use engine_core::MoveIntent;
 use engine_shell::{InputSnapshot, Keycode, MouseButton};
+
+/// One frame's mapped input from the shell snapshot.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MappedInput {
+    pub intent: MoveIntent,
+    /// A camera-mode toggle was requested this frame (key edge).
+    pub toggle_camera: bool,
+}
+
+/// Maps a shell input snapshot onto a movement intent. `sprint_held`
+/// is the caller's held-key query (Shift) — the snapshot itself only
+/// carries edges and axes. Focus loss and minimization map to the
+/// neutral intent: no stuck movement across focus changes (the
+/// shell's own anti-stuck discipline, mirrored here).
+pub fn map_intent(snapshot: &InputSnapshot, sprint_held: bool) -> MappedInput {
+    let neutral = snapshot.focus_lost || snapshot.minimized;
+    let intent = if neutral {
+        MoveIntent::default()
+    } else {
+        MoveIntent {
+            forward: snapshot.move_forward,
+            strafe: snapshot.move_strafe,
+            jump_pressed: snapshot.keys_pressed.contains(&Keycode::Space),
+            sprint: sprint_held,
+            look: (
+                // The post-orientation hardening: mouse-X is negated
+                // at the mapping — this engine's +yaw turns toward
+                // world-LEFT (look_direction = [−sin(yaw), …]), so a
+                // rightward mouse delta must produce a NEGATIVE yaw
+                // delta to turn the view right. The vertical mapping
+                // below is unchanged.
+                -snapshot.look_delta.0 * LOOK_SENSITIVITY,
+                -snapshot.look_delta.1 * LOOK_SENSITIVITY,
+            ),
+        }
+    };
+    MappedInput {
+        intent,
+        toggle_camera: !neutral && snapshot.keys_pressed.contains(&Keycode::C),
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Action {
@@ -52,7 +95,14 @@ pub(crate) struct PlayerControls {
 }
 
 impl PlayerControls {
-    pub(crate) fn load() -> Result<Self, String> {
+    /// A rejected binding must leave the pointer uncaptured.
+    pub(crate) fn load_and_capture(app: &mut engine_shell::ShellApp) -> Result<Self, String> {
+        let controls = Self::load()?;
+        app.set_relative_mouse(true);
+        Ok(controls)
+    }
+
+    fn load() -> Result<Self, String> {
         fn setting(name: &str) -> Result<Option<String>, String> {
             match std::env::var(name) {
                 Ok(value) => Ok(Some(value)),
@@ -210,8 +260,8 @@ mod tests {
         assert_eq!(
             mapped.intent.look,
             (
-                -4.0 * crate::player_demo::DEMO_LOOK_SENSITIVITY,
-                12.0 * crate::player_demo::DEMO_LOOK_SENSITIVITY
+                -4.0 * crate::movement::LOOK_SENSITIVITY,
+                12.0 * crate::movement::LOOK_SENSITIVITY
             )
         );
         let mut old_keys = InputSnapshot {

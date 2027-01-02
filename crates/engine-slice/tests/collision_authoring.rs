@@ -252,7 +252,7 @@ fn mesh_roles_refuse_without_mutating_authored_bytes() {
         String::from_utf8(chosen.stdout).unwrap().trim(),
         r#"{"reachable":false,"reason":"goal_blocked"}"#
     );
-    let direct = ProjectService::open(&root.join("direct")).unwrap();
+    let mut direct = ProjectService::open(&root.join("direct")).unwrap();
     assert!(refusal(direct.derive_saved_play_instance_checked()).contains("StaticMesh"));
     let selected = direct.derive_saved_play_for_object(child).unwrap();
     assert_eq!(selected.crate_translation(), [1.5, 0.0, 0.0]);
@@ -267,6 +267,34 @@ fn mesh_roles_refuse_without_mutating_authored_bytes() {
             .contains(&unit_at([2.0, 0.0, 0.0]))
     );
     assert_eq!(direct.document().encode(), saved);
+    // Shared artwork is valid. A collider copied into a definition
+    // is never a substitute for an instance assignment.
+    direct.assign_collider(direct_id).unwrap();
+    let refs = direct.object_with(direct_id).unwrap().assets.clone();
+    let definition = direct
+        .create_definition("With collider".into(), refs)
+        .unwrap();
+    let instance = direct
+        .create_object("Instance".into(), [-2., 0., 0.])
+        .unwrap();
+    direct
+        .set_object_definition(instance, Some(definition))
+        .unwrap();
+    let before = direct.document().encode();
+    let reason = "assign colliders directly to instances";
+    assert!(refusal(direct.derive_saved_play_for_object(child)).contains(reason));
+    assert!(
+        direct
+            .assign_collider(instance)
+            .unwrap_err()
+            .to_string()
+            .contains(reason)
+    );
+    // Role errors on the selected artwork still take precedence.
+    assert!(refusal(direct.derive_saved_play_for_object(instance)).contains("StaticMesh"));
+    assert_eq!(direct.document().encode(), before);
+    direct.set_object_definition(instance, None).unwrap();
+    direct.derive_saved_play_for_object(child).unwrap();
     direct.close().unwrap();
 
     let mut skinned = ProjectService::create(&root.join("skinned")).unwrap();
@@ -326,6 +354,19 @@ fn non_finite_and_out_of_bounds_poses_refuse_without_mutation() {
         .create_object("Outside".to_owned(), [9.0, 0.0, 0.0])
         .unwrap();
     let outside_before = outside.document().encode();
+    // Selection is checked before other room defects. A stale ID must
+    // never cause the first box to be substituted as the moving body.
+    let missing = object + 1;
+    let error = refusal(outside.derive_saved_play_for_object(missing));
+    assert!(
+        error.contains(&format!("no object with ID {missing}")),
+        "{error}"
+    );
+    let selected = refusal(outside.derive_saved_play_for_object(object));
+    assert!(
+        selected.contains(&format!("object {object} lies outside")),
+        "{selected}"
+    );
     let error = refusal(outside.derive_saved_play_instance_checked());
     assert!(error.contains("outside"), "{error}");
     assert!(error.contains(&object.to_string()), "{error}");
@@ -350,6 +391,13 @@ fn non_finite_and_out_of_bounds_poses_refuse_without_mutation() {
     overflow.save_document(&edited).unwrap();
 
     let overflow_before = overflow.document().encode();
+    let selected = refusal(overflow.derive_saved_play_for_object(child));
+    assert!(
+        selected.contains(&format!(
+            "object {child} has a non-finite composed Play position"
+        )),
+        "{selected}"
+    );
     let error = refusal(overflow.derive_saved_play_instance_checked());
     assert!(error.contains("non-finite"), "{error}");
     assert!(error.contains(&child.to_string()), "{error}");

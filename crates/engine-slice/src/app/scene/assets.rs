@@ -621,11 +621,15 @@ fn publish_asset(
         trip_publication_fault(PublicationFault::Publication)
             .map_err(|source| io_error("publish the asset", source))?;
         let path = asset_path(root, hash);
+        #[cfg(feature = "crash-test-seams")]
+        crate::interrupt_publication("import-before-rename");
         fs::rename(&temp, &path).map_err(|source| AssetError::Io {
             op: "publish the asset",
             path: path.display().to_string(),
             source,
         })?;
+        #[cfg(feature = "crash-test-seams")]
+        crate::interrupt_publication("import-after-rename");
         sync_assets_directory(dir).map_err(|source| AssetError::Io {
             op: "sync the assets directory",
             path: dir.display().to_string(),
@@ -1389,31 +1393,43 @@ impl ProjectService {
         Ok(())
     }
 
-    /// Check new kind-2 identities and newly activated signs before any
-    /// append. Existing damage must not prevent unrelated edits or repair.
-    /// A transform-only revision needs no sorted union or store reads.
+    /// Validate the complete proposed placement set, including restored
+    /// objects and inherited art. Report changes to existing attachments
+    /// so the caller can invalidate redo only after the journal accepts.
     pub(in crate::app) fn validate_revision_references(
         &self,
         candidate: &SceneDocument,
-    ) -> ServiceResult<()> {
+    ) -> ServiceResult<bool> {
         let current = self.document();
         let same_definitions = candidate
             .definitions()
             .iter()
             .map(|d| (d.id, &d.assets))
             .eq(current.definitions().iter().map(|d| (d.id, &d.assets)));
-        if same_definitions
-            && candidate
+        let same_instances = candidate
+            .objects()
+            .iter()
+            .map(|o| (o.id, o.definition, &o.assets))
+            .eq(current
                 .objects()
                 .iter()
-                .map(|o| (o.id, o.definition, &o.assets))
-                .eq(current
-                    .objects()
-                    .iter()
-                    .map(|o| (o.id, o.definition, &o.assets)))
-        {
-            return Ok(());
+                .map(|o| (o.id, o.definition, &o.assets)));
+        if same_definitions && same_instances {
+            return Ok(false);
         }
+
+        // Only an edit to a row held by BOTH revisions is an attachment
+        // edit. Creations, removals and restorations move their own
+        // structural history entries, even when another row's references
+        // change in the same successor.
+        let attachment_changed = candidate.objects().iter().any(|object| {
+            self.object_with(object.id).is_some_and(|held| {
+                held.definition != object.definition || held.assets != object.assets
+            })
+        }) || candidate.definitions().iter().any(|definition| {
+            self.definition_with(definition.id)
+                .is_some_and(|held| held.assets != definition.assets)
+        });
 
         // An already stored or shared sign can have gone missing since
         // it was first admitted. Check each new use once per identity,
@@ -1444,6 +1460,24 @@ impl ProjectService {
         }
         let held = self.document().asset_table();
         let next = candidate.asset_table();
+        if next.iter().any(|r| r.kind == AssetKind::SkinnedMesh) {
+            // One placement per object, even when the same skin is
+            // referenced both ways. Scan each shared definition once.
+            let has_skin =
+                |assets: &[AssetRef]| assets.iter().any(|r| r.kind == AssetKind::SkinnedMesh);
+            let shared: std::collections::BTreeSet<_> = candidate
+                .definitions()
+                .iter()
+                .filter(|d| has_skin(&d.assets))
+                .map(|d| d.id)
+                .collect();
+            let mut players = candidate.objects().iter().filter(|object| {
+                has_skin(&object.assets) || object.definition.is_some_and(|id| shared.contains(&id))
+            });
+            if players.nth(1).is_some() {
+                return Err(crate::app::pusher::SINGLE_PLAYER.into());
+            }
+        }
         let mut cursor = 0;
         for reference in &next {
             let key = (reference.hash, reference.kind.discriminant());
@@ -1460,7 +1494,7 @@ impl ProjectService {
             }
             self.validate_kind_two_commit(reference)?;
         }
-        Ok(())
+        Ok(attachment_changed)
     }
 }
 

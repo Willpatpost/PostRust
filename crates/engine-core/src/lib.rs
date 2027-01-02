@@ -31,11 +31,9 @@
 //!   executed. Lateness (`executed_tick > intended_due`) is first-class
 //!   ledger data.
 //!
-//! Deliberately absent (anti-abstraction ledger, §8): regions, LOD levels,
-//! persistence, gating, networking, rendering, threading, and any
-//! subsystem not exercised by this crate's own tests or the `engine-slice`
-//! application. (Near/far lanes arrived with Stage 3 — §2.4's three-phase
-//! budget policy — while regions and LOD levels remain gated.)
+//! Core owns region and LOD policy, NPC world saves and canonical wire
+//! formats. Storage I/O, presentation and application assembly live in
+//! the consuming crates.
 //!
 //! Determinism rules: fingerprints use FNV-1a (stable across platforms and
 //! compiler versions — `std`'s hashers are not); fingerprinted state never

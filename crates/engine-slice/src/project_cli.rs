@@ -10,13 +10,40 @@ use std::path::Path;
 
 pub(super) enum Action {
     New,
+    #[cfg(feature = "presentation")]
+    ImportPusher {
+        id: u64,
+        source: std::path::PathBuf,
+    },
+    Collider {
+        id: u64,
+    },
+    PusherReplay {
+        id: u64,
+        report: std::path::PathBuf,
+        verify: bool,
+    },
     Open,
     Objects,
-    AddBox { name: String, translation: [f32; 3] },
-    Move { id: u64, translation: [f32; 3] },
-    BindSign { id: u64, sign: AssetRef },
-    Route { goal: RoomGoal, held: Option<u64> },
-    ActiveSign { id: u64 },
+    AddBox {
+        name: String,
+        translation: [f32; 3],
+    },
+    Move {
+        id: u64,
+        translation: [f32; 3],
+    },
+    BindSign {
+        id: u64,
+        sign: AssetRef,
+    },
+    Route {
+        goal: RoomGoal,
+        held: Option<u64>,
+    },
+    ActiveSign {
+        id: u64,
+    },
 }
 
 fn coordinate(text: &str) -> Result<f32, String> {
@@ -39,6 +66,22 @@ pub(super) fn parse(args: &[String]) -> Result<Command, String> {
     let verb = args[1].as_str();
     let root = value_after(&format!("--app {verb}"), args, 1)?;
     let action = match (verb, &args[3..]) {
+        #[cfg(feature = "presentation")]
+        ("import-pusher", [id, source]) => Action::ImportPusher {
+            id: parse_u64("object ID", id)?,
+            source: source.into(),
+        },
+        ("collider", [id]) => Action::Collider { id: parse_u64("object ID", id)? },
+        ("pusher-record", [id, report]) => Action::PusherReplay {
+            id: parse_u64("crate ID", id)?,
+            report: report.into(),
+            verify: false,
+        },
+        ("pusher-verify", [id, report]) => Action::PusherReplay {
+            id: parse_u64("crate ID", id)?,
+            report: report.into(),
+            verify: true,
+        },
         ("new", []) => Action::New,
         ("open", []) => Action::Open,
         ("objects", []) => Action::Objects,
@@ -67,7 +110,7 @@ pub(super) fn parse(args: &[String]) -> Result<Command, String> {
             Action::BindSign { id, sign }
         }
         ("active-sign", [id]) => Action::ActiveSign { id: parse_u64("object ID", id)? },
-        _ => return Err("usage: --app [new|open|objects|add-box|move|bind-sign|active-sign|route] <directory> ... (see --help)".to_owned()),
+        _ => return Err("usage: --app [new|open|objects|add-box|move|bind-sign|active-sign|route|import-pusher|collider|pusher-record|pusher-verify] <directory> ... (see --help)".to_owned()),
     };
     Ok(Command::AppProject {
         action,
@@ -142,6 +185,13 @@ fn write_object(out: &mut String, project: &ProjectService, object: &SceneObject
     ] {
         write!(out, r#","{key}":[{x},{y},{z}]"#).unwrap();
     }
+    if object
+        .assets
+        .iter()
+        .any(|asset| asset.kind == AssetKind::Collider)
+    {
+        out.push_str(r#","collider_assigned":true"#);
+    }
     write!(out, r#","geometry":"{geometry}"}}"#).unwrap();
 }
 
@@ -182,6 +232,48 @@ fn with_project<T>(
 
 pub(super) fn run(action: Action, root: &Path) -> Result<String, String> {
     match action {
+        #[cfg(feature = "presentation")]
+        Action::ImportPusher { id, source } => {
+            let bytes = engine_slice::app::gltf::read_source(&source).map_err(|e| e.to_string())?;
+            with_project(ProjectService::open(root)?, |project| {
+                project.import_pusher(id, &bytes)?;
+                Ok(format!("imported Pusher on object {id}"))
+            })
+        }
+        Action::Collider { id } => with_project(ProjectService::open(root)?, |project| {
+            project.assign_collider(id)?;
+            Ok(format!("assigned collider to object {id}"))
+        }),
+        Action::PusherReplay { id, report, verify } => {
+            let record = with_project(ProjectService::open(root)?, |project| {
+                project.pusher_replay(id)
+            })?;
+            if verify {
+                let file = std::fs::File::open(report).map_err(|e| e.to_string())?;
+                use std::io::Read;
+                let mut expected = Vec::new();
+                file.take(record.len() as u64 + 1)
+                    .read_to_end(&mut expected)
+                    .map_err(|e| e.to_string())?;
+                if expected != record.as_bytes() {
+                    let tick = expected
+                        .iter()
+                        .zip(record.as_bytes())
+                        .take_while(|(a, b)| a == b)
+                        .filter(|(a, _)| **a == b'\n')
+                        .count();
+                    return Err(format!("Pusher replay mismatch at tick {tick}"));
+                }
+                Ok("Pusher replay matched".into())
+            } else {
+                use std::io::Write;
+                let mut file = std::fs::File::create_new(report).map_err(|e| e.to_string())?;
+                file.write_all(record.as_bytes())
+                    .and_then(|()| file.sync_all())
+                    .map_err(|e| e.to_string())?;
+                Ok("Pusher replay recorded".into())
+            }
+        }
         Action::New => with_project(ProjectService::create(root)?, |project| {
             Ok(first_object_line(project, "created"))
         }),

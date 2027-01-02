@@ -90,7 +90,7 @@ use engine_core::{
 #[cfg(feature = "presentation")]
 use engine_renderer::scene::SceneVertex;
 #[cfg(feature = "presentation")]
-use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig};
 // E10: the option fields carry the always-compiled preference
 // mirror (the fields themselves are presentation-gated with the
 // interactive half).
@@ -98,8 +98,7 @@ use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, 
 use crate::presentation_options::{PresentModePreference, ValidationPreference};
 #[cfg(feature = "presentation")]
 use engine_shell::{
-    Audio, AudioStatus, Cue, DriverPreference, InputSnapshot, Keycode, MouseButton, ShellApp,
-    ShellConfig,
+    Audio, AudioStatus, Cue, DriverPreference, InputSnapshot, Keycode, MouseButton, ShellConfig,
 };
 
 use crate::combat_adoption::FireRoster;
@@ -558,7 +557,7 @@ impl CombatDemo {
             PlayerState::spawn(PLAYER_SPAWN),
             playable_player_config(),
             arena_world(),
-            crate::player_demo::DEMO_TICK_HZ,
+            crate::movement::MOVEMENT_HZ,
         );
         CombatDemo {
             driver,
@@ -1134,7 +1133,7 @@ impl CombatDemo {
             PlayerState::spawn(PLAYER_SPAWN),
             playable_player_config(),
             arena_world(),
-            crate::player_demo::DEMO_TICK_HZ,
+            crate::movement::MOVEMENT_HZ,
         );
         driver.set_trace_recording(trace_policy);
         self.driver = driver;
@@ -1727,16 +1726,6 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
         target_fps: 60,
         driver: DriverPreference::Real,
     };
-    let mut app = ShellApp::new(shell_config)?;
-    let controls = PlayerControls::load()?;
-    app.set_relative_mouse(true);
-
-    // SEAT C's capability (AUDIO-CUE-API.md contract 1/3): construct
-    // ONCE here — never in the headless paths; a missing device
-    // degrades to the observable Silent status, never an error.
-    let mut audio = Audio::initialize(app.platform());
-    let mut event_cursor: usize = 0;
-
     let render_config = RenderConfig {
         present_mode: options.present.to_renderer(),
         validation: options.validation.to_renderer(),
@@ -1752,8 +1741,15 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
         // populations never approach the caps).
         ..Default::default()
     };
-    let mut renderer =
-        Renderer::new(app.window(), render_config).map_err(|error| error.to_string())?;
+    let mut presentation =
+        crate::presentation::Presentation::open(shell_config, render_config, |app| {
+            let controls = PlayerControls::load_and_capture(app)?;
+            // Missing audio is a visible Silent status and never blocks play.
+            let audio = Audio::initialize(app.platform());
+            Ok((audio, controls))
+        })?;
+    let (app, renderer, (audio, controls)) = presentation.parts();
+    let mut event_cursor: usize = 0;
     renderer.set_overlay_enabled(options.overlay);
 
     let mut demo = CombatDemo::new();
@@ -1856,7 +1852,7 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
         // headless paths stay audio-free by construction).
         while event_cursor < demo.encounter.events.len() {
             let (_, line) = &demo.encounter.events[event_cursor];
-            play_cues_for(&mut audio, line);
+            play_cues_for(audio, line);
             event_cursor += 1;
         }
 
@@ -2038,7 +2034,7 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
                 demo.encounter.blocked,
                 demo.encounter.out_of_range,
                 demo.driver.executed_ticks_total(),
-                crate::player_demo::DEMO_TICK_HZ,
+                crate::movement::MOVEMENT_HZ,
                 demo.driver.outstanding_ticks(),
                 demo.driver.refused_steps(),
             )

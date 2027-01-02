@@ -146,23 +146,28 @@ pub struct RouteRow {
 /// (the battery's per-cell construction — one fresh renderer per
 /// cell so the monotonic allocation counters read as the live set).
 pub fn corner_renderer_at(title: &str, extent: (u32, u32)) -> Result<(ShellApp, Renderer), String> {
-    let app = ShellApp::new(ShellConfig {
+    Ok(corner_presentation(title, extent)?.into_census_pair())
+}
+
+fn corner_presentation(
+    title: &str,
+    extent: (u32, u32),
+) -> Result<crate::presentation::Presentation<()>, String> {
+    let shell = ShellConfig {
         title: title.into(),
         width: extent.0,
         height: extent.1,
         target_fps: 60,
         driver: DriverPreference::Real,
-    })?;
-    let mut renderer = Renderer::new(
-        app.window(),
-        engine_renderer::RenderConfig {
-            validation: ValidationPreference::On,
-            demo_scene: engine_renderer::DemoScenePreference::Omitted,
-            ..Default::default()
-        },
-    )
-    .map_err(|e| e.to_string())?;
-    attach_corner_scene(&mut renderer).map_err(|e| e.to_string())?;
+    };
+    let render = engine_renderer::RenderConfig {
+        validation: ValidationPreference::On,
+        demo_scene: engine_renderer::DemoScenePreference::Omitted,
+        ..Default::default()
+    };
+    let mut presentation = crate::presentation::Presentation::without_capture(shell, render)?;
+    let (_, renderer, _) = presentation.parts();
+    attach_corner_scene(renderer).map_err(|e| e.to_string())?;
     let actual = renderer.stats().extent;
     if actual != extent {
         return Err(format!(
@@ -170,7 +175,7 @@ pub fn corner_renderer_at(title: &str, extent: (u32, u32)) -> Result<(ShellApp, 
              must run at the requested extent (DPI scaling or capability clamp)"
         ));
     }
-    Ok((app, renderer))
+    Ok(presentation)
 }
 
 /// The frame loop shared by the census batteries: `warmup` +
@@ -392,7 +397,8 @@ pub fn run_maximal_composition_with_captures(
                 .join(", ")
         );
     }
-    let (mut app, mut renderer) = corner_renderer_at("P5 census composition", extent)?;
+    let mut presentation = corner_presentation("P5 census composition", extent)?;
+    let (app, renderer, _) = presentation.parts();
     let family = &CENSUS_FAMILIES[5];
     let mut crowd = LocomotionCrowd::with_behavior();
     crowd.rain = Some(crate::corner_weather::RainLayer::new([-5.0, 1.7, 13.0]));
@@ -402,8 +408,8 @@ pub fn run_maximal_composition_with_captures(
         Some(FrameCaptureLeg::new(capture_frames.to_vec())?)
     };
     let row = run_family_frames(
-        &mut app,
-        &mut renderer,
+        app,
+        renderer,
         family,
         warmup,
         measured,

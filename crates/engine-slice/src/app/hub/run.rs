@@ -313,25 +313,27 @@ fn selected_world_bounds(state: &ProjectScreen) -> Option<([f32; 3], [f32; 3])> 
 
 /// Opens the desktop hub and closes the active campaign before returning.
 pub fn run_hub() -> Result<(), String> {
-    let mut app = ShellApp::new(ShellConfig {
+    let shell = ShellConfig {
         title: "PostRust".to_owned(),
         width: MENU_SIZE.0,
         height: MENU_SIZE.1,
         target_fps: FRAME_RATE,
         driver: DriverPreference::Real,
-    })?;
-    let mut renderer = Renderer::new(
-        app.window(),
-        RenderConfig {
-            demo_scene: DemoScenePreference::Omitted,
-            ..Default::default()
-        },
-    )
-    .map_err(|error| format!("Open project hub renderer. {error}"))?;
+    };
+    let render = RenderConfig {
+        demo_scene: DemoScenePreference::Omitted,
+        ..Default::default()
+    };
+    let mut presentation = crate::presentation::Presentation::open_with_diagnostic(
+        shell,
+        render,
+        |_| Ok(()),
+        |error| format!("Open project hub renderer. {error}"),
+    )?;
+    let (app, renderer, _) = presentation.parts();
     let mut hub = Hub::new(PreferencesStore::local());
-    let result = run_window(&mut app, &mut renderer, &mut hub);
-    let close = hub.close_project();
-    result.and(close)
+    let result = run_window(app, renderer, &mut hub);
+    hub.finish_window(result)
 }
 
 pub(super) fn update_scene(
@@ -369,17 +371,36 @@ fn preview_bounds(program: &SceneProgram, world: &[SceneVertex]) -> SceneBounds 
 /// Both edit and play use the attached bounds expanded by the current
 /// dynamic world. The default dry frame stays identical until the author
 /// requests a preview.
-fn preview_lighting(frame: &mut FrameSubmission<'_>, program: &SceneProgram) {
+pub(super) fn preview_lighting(frame: &mut FrameSubmission<'_>, program: &SceneProgram) {
     let bounds = preview_bounds(program, frame.layers.world);
     if let Some(scene) = frame.scene.as_mut() {
         scene.shadows = Some(engine_renderer::ShadowFrame {
-            bias: crate::corner_demo::demo_bias(),
+            bias: crate::lighting::SCENE_SHADOW_BIAS,
             bounds,
         });
     }
 }
 
+/// Audio receives edges after fixed stepping and never feeds the simulation.
+pub(super) fn advance_play(
+    play: &mut crate::app::play::PlaySession,
+    elapsed: Duration,
+    intent: engine_core::MoveIntent,
+    audio: Option<&mut engine_shell::Audio>,
+) {
+    let before = play.pusher.as_ref().map_or(0, |p| p.impacts);
+    play.frame(elapsed, intent);
+    if let (Some(actor), Some(device)) = (&play.pusher, audio) {
+        for _ in before..actor.impacts {
+            device.play(engine_shell::Cue::Impact);
+        }
+    }
+}
+
 fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Result<(), String> {
+    let mut audio = None;
+    let mut pose_scratch =
+        engine_animation::gltf_skin::SkinEvalScratch::new(engine_animation::HUMANOID_JOINTS);
     let mut snapshot = InputSnapshot::default();
     let mut view = HubView::default();
     // Keeps the last successfully attached scene across project switches.
@@ -541,14 +562,21 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 || snapshot.window_minimized
             {
                 play.clear_pending_input();
-                crate::player_demo::MappedInput::default()
+                crate::player_controls::MappedInput::default()
             } else {
-                crate::player_demo::map_intent(&snapshot, app.is_held(Keycode::LShift))
+                crate::player_controls::map_intent(&snapshot, app.is_held(Keycode::LShift))
             };
             if mapped.toggle_camera {
                 play.toggle_camera();
             }
-            play.frame(split.sim_advance, mapped.intent);
+            if play.pusher.is_some() && audio.is_none() {
+                let device = engine_shell::Audio::initialize(app.platform());
+                if let engine_shell::AudioStatus::Silent { reason } = device.status() {
+                    hub.error = Some(format!("Audio unavailable: {reason}"));
+                }
+                audio = Some(device);
+            }
+            advance_play(play, split.sim_advance, mapped.intent, audio.as_mut());
         }
         if snapshot.window_minimized || extent.0 == 0 || extent.1 == 0 {
             // Preserve pending visual updates through any number of minimized polls.
@@ -610,8 +638,13 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 let objects = state.service.objects();
                 let holds = |id: u64| {
                     state
-                        .current_translation(id)
-                        .is_some_and(|pose| state.placement_holds(id, pose))
+                        .composition
+                        .player
+                        .as_ref()
+                        .is_some_and(|(player, _)| *player == id)
+                        || state
+                            .current_translation(id)
+                            .is_some_and(|pose| state.placement_holds(id, pose))
                 };
                 viewport::rebuild_objects_world_vertices(
                     &mut crate_vertices,
@@ -671,7 +704,7 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             };
             let play = state.play.as_ref().expect("playing implies the session");
             push_play_crate(&mut play_world, state, play);
-            if play.third_person() {
+            if play.third_person() && play.pusher.is_none() {
                 let presented = play.presented();
                 let config = play.config();
                 engine_renderer::scene::push_box(
@@ -719,6 +752,14 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             && let Some(program) = attached.as_ref()
         {
             preview_lighting(&mut submission, program);
+        }
+        let figure = if let Screen::Project(state) = &hub.screen {
+            super::pusher_view::Figure::for_screen(state, &mut pose_scratch)?
+        } else {
+            None
+        };
+        if let Some(figure) = &figure {
+            figure.submit(&mut submission);
         }
         let frame = renderer
             .submit_frame(submission)
@@ -1259,7 +1300,10 @@ mod tests {
 
         preview_lighting(&mut frame, &program);
 
-        let bounds = frame.scene.unwrap().shadows.unwrap().bounds;
+        let shadows = frame.scene.unwrap().shadows.unwrap();
+        assert_eq!(shadows.bias.constant.to_bits(), 0.0015_f32.to_bits());
+        assert_eq!(shadows.bias.slope_scale.to_bits(), 0.002_f32.to_bits());
+        let bounds = shadows.bounds;
         assert_eq!(bounds.min, program.bounds.min);
         assert_eq!(
             bounds.max,
@@ -1386,6 +1430,15 @@ mod tests {
                 };
                 pump(&mut router, &mut input, &mut geometry, &mut hub, event);
             }
+            if expected == Released {
+                let mut pause = key_f();
+                if let Event::KeyDown { keycode, .. } = &mut pause {
+                    *keycode = Some(Keycode::P);
+                }
+                pump(&mut router, &mut input, &mut geometry, &mut hub, pause);
+                assert!(hub.play_running(), "inactive press paused Play: {events:?}");
+                assert!(!input.is_held(Keycode::P));
+            }
             assert_eq!(
                 router.update_capture(&hub, &input.poll(), false),
                 expected,
@@ -1496,7 +1549,27 @@ mod tests {
             bits(viewport::EDITOR_EYE),
             "the reopened project starts at the layout camera"
         );
-        hub.close_project().unwrap();
+        // A failing loop must still release the real writer for the
+        // next window, and a secondary close failure must remain visible.
+        assert_eq!(
+            hub.finish_window(Err("device lost".into())),
+            Err("device lost".into())
+        );
+        assert!(matches!(hub.screen, Screen::Home));
+        hub.opened_project(crate::app::ProjectService::open(&root.join("Second")));
+        assert!(matches!(hub.screen, Screen::Project(_)), "{:?}", hub.error);
+        hub.finish_window(Ok(())).unwrap();
+
+        use crate::app::hub::project::window_outcome;
+        assert_eq!(
+            window_outcome(Err("device lost".into()), Err("close failed".into())),
+            Err("device lost\nclose failed".into())
+        );
+        assert_eq!(
+            window_outcome(Ok(()), Err("close failed".into())),
+            Err("close failed".into())
+        );
+        crate::presentation::check_lifetime();
         std::fs::remove_dir_all(root).unwrap();
     }
 

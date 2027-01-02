@@ -71,13 +71,15 @@ docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md docs/engineering-excell
 docs/engineering-excellence/PROGRAM-REGISTER.md docs/engineering-excellence/RULINGS.md
 docs/engineering-excellence/STREET-PLANNING.md
 docs/depelim-e6-brief.md
-docs/engineering-excellence/EVIDENCE-RETENTION.md"
+docs/engineering-excellence/EVIDENCE-RETENTION.md docs/MVP-PUSHER-INTEGRATION.md
+docs/PostRust-architecture-and-product-plan.md docs/engineering-excellence/ENGINE-READINESS.md"
 # Reviewed NON-ENTRY pull_request triggers (code, build, and fixture
 # inputs). Every path outside ENTRY_DOCS must appear here or the
 # trigger check fails closed.
 NON_ENTRY_TRIGGER_PATHS="crates/** build/** vendored/sqlite/** .cargo/** Cargo.toml
 Cargo.lock rust-toolchain.toml .github/workflows/engine-ci.yml scripts/**
 sample/crate-mesh.glb
+sample/pusher.glb
 examples/night-counter/build.py
 examples/night-counter/counter.glb
 examples/night-counter/record_booth/**

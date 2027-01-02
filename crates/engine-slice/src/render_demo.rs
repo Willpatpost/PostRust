@@ -9,9 +9,7 @@ use std::time::{Duration, Instant};
 // value, not an engine-wide constant.
 use crate::npc::REGION_COUNT;
 use engine_core::LodLevel;
-use engine_renderer::{
-    DemoScenePreference, DepthFormatPreference, RenderConfig, RenderStats, Renderer,
-};
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, RenderStats};
 // E10: the option fields carry the always-compiled preference mirror
 // (crate::presentation_options — same variants, same parse map, same
 // Debug formatting); the renderer's own enums are only touched at
@@ -258,8 +256,6 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
         target_fps: 60,
         driver: DriverPreference::Real,
     };
-    let mut app = ShellApp::new(shell_config)?;
-    app.set_relative_mouse(true);
 
     // The explicit opt-in (P3): this IS the rendering demonstration —
     // the Stage-2 scene it presents is its subject, not an imposition.
@@ -274,8 +270,9 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
         // populations never approach the caps).
         ..Default::default()
     };
-    let mut renderer =
-        Renderer::new(app.window(), render_config).map_err(|error| error.to_string())?;
+    let mut presentation =
+        crate::presentation::Presentation::captured(shell_config, render_config)?;
+    let (app, renderer, _) = presentation.parts();
     renderer.set_overlay_enabled(options.overlay);
 
     // Stage 3: the campaign simulation runs beside rendering — render
@@ -410,7 +407,7 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
         }
 
         let camera_dt = split.camera_dt.unwrap_or_default().as_secs_f32();
-        let camera_displacement = camera.update(&snapshot, &app, camera_dt);
+        let camera_displacement = camera.update(&snapshot, app, camera_dt);
 
         // Stage 4: the camera is the live presence source —
         // frame-sampled (each tick boundary in this frame's batch

@@ -53,7 +53,7 @@ use engine_core::{
 #[cfg(feature = "presentation")]
 use engine_renderer::scene::SceneVertex;
 #[cfg(feature = "presentation")]
-use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig};
 // E10: the option fields carry the always-compiled preference
 // mirror (the fields themselves are presentation-gated with the
 // interactive half).
@@ -61,8 +61,7 @@ use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, 
 use crate::presentation_options::{PresentModePreference, ValidationPreference};
 #[cfg(feature = "presentation")]
 use engine_shell::{
-    Audio, AudioStatus, DriverPreference, InputSnapshot, Keycode, MouseButton, ShellApp,
-    ShellConfig,
+    Audio, AudioStatus, DriverPreference, InputSnapshot, Keycode, MouseButton, ShellConfig,
 };
 
 use crate::encounter_events::{PresentationEvent, PresentationStream, RayFact, RayImpact, Volley};
@@ -737,7 +736,7 @@ impl EncounterDemo {
             PlayerState::spawn(PLAYER_SPAWN),
             playable_player_config(),
             encounter_arena_world(),
-            crate::player_demo::DEMO_TICK_HZ,
+            crate::movement::MOVEMENT_HZ,
         );
         EncounterDemo {
             driver,
@@ -820,7 +819,7 @@ impl EncounterDemo {
             PlayerState::spawn(PLAYER_SPAWN),
             playable_player_config(),
             encounter_arena_world(),
-            crate::player_demo::DEMO_TICK_HZ,
+            crate::movement::MOVEMENT_HZ,
         );
         // G's NB-3 pairing rule (BINDING): the spine is REBUILT, not
         // in-place reset — the fresh dormant world plus the fresh
@@ -2592,20 +2591,6 @@ pub fn run_encounter_demo_with_hud_scale(
         target_fps: 60,
         driver: DriverPreference::Real,
     };
-    let mut app = ShellApp::new(shell_config)?;
-    let controls = PlayerControls::load()?;
-    app.set_relative_mouse(true);
-
-    // C's capability (AUDIO-CUE-API contracts 1/3): construct ONCE
-    // here — never in the headless paths; a missing device degrades
-    // to the observable Silent status, never an error.
-    let mut audio = Audio::initialize(app.platform());
-    let mut frame = EncounterFrame::default();
-    frame.set_reset_label(controls.key(Action::Reset).name());
-    frame.set_hud_scale(hud_scale);
-
-    // The scene-separation idiom: a game scene — the default omitted
-    // renderer with the demo's OWN geometry.
     let render_config = RenderConfig {
         present_mode: options.present.to_renderer(),
         validation: options.validation.to_renderer(),
@@ -2617,8 +2602,17 @@ pub fn run_encounter_demo_with_hud_scale(
         // populations never approach the caps).
         ..Default::default()
     };
-    let mut renderer =
-        Renderer::new(app.window(), render_config).map_err(|error| error.to_string())?;
+    let mut presentation =
+        crate::presentation::Presentation::open(shell_config, render_config, |app| {
+            let controls = PlayerControls::load_and_capture(app)?;
+            // Missing audio is a visible Silent status and never blocks play.
+            let audio = Audio::initialize(app.platform());
+            let mut frame = EncounterFrame::default();
+            frame.set_reset_label(controls.key(Action::Reset).name());
+            frame.set_hud_scale(hud_scale);
+            Ok((frame, audio, controls))
+        })?;
+    let (app, renderer, (frame, audio, controls)) = presentation.parts();
     renderer.set_overlay_enabled(options.overlay);
 
     let mut demo = EncounterDemo::new();
@@ -2780,7 +2774,7 @@ pub fn run_encounter_demo_with_hud_scale(
             diagnostic.as_str()
         });
         let frame_result = frame
-            .draw(&mut renderer, debug, size)
+            .draw(renderer, debug, size)
             .map_err(|error| error.to_string())?;
 
         if frame_result.deferred {

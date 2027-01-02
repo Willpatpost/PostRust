@@ -396,8 +396,8 @@ impl HubView {
                         layout,
                         hub,
                         Form {
-                            title: "Import Mesh",
-                            prompt: "Choose a glTF or GLB file containing one static mesh.",
+                            title: if state.importing_pusher {"Import Pusher"}else{"Import Mesh"},
+                            prompt: if state.importing_pusher {"Choose an 11-joint Pusher GLB. Press G after import to assign the player."}else{"Choose a glTF or GLB file containing one static mesh."},
                             label: "Asset file",
                             error_title: "Could not import the mesh",
                             hint: "Browse, type a path, or paste it here.",
@@ -849,6 +849,19 @@ impl HubView {
                     state.edit.held()
                 )
                 .unwrap();
+            }
+            if let Some(object) = state.service.object_with(state.edit.held()) {
+                use crate::app::{AssetKind, PlayGeometry};
+                let assigned = object.assets.iter().any(|r| r.kind == AssetKind::Collider);
+                scratch.push_str(
+                    match (object.play_geometry(state.service.document()), assigned) {
+                        (PlayGeometry::SkinnedMesh, true) => "  |  Player collider",
+                        (PlayGeometry::SkinnedMesh, false) => "  |  G Assign player",
+                        (PlayGeometry::StaticMesh, true) => "  |  Static box",
+                        (PlayGeometry::StaticMesh, false) => "  |  G Assign box",
+                        _ => "  |  K Import Pusher",
+                    },
+                );
             }
             scratch.push_str(if state.preview_shadows {
                 "  |  F8 Shadows on"

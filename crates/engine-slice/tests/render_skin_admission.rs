@@ -16,16 +16,9 @@
 //! the renderer's `skinned_humanoid_mesh`, so the mesh the renderer
 //! uploads IS the admitted asset's mesh).
 //!
-//! The DEVICE LEGS (the plan's color/shadow output comparison on
-//! device) are the two `#[ignore]`d lavapipe gates below — the
-//! owner-rig legs, PREPARED here and PENDING-OWNER: the dev pod
-//! lacks the software Vulkan ICD. Run them exactly as the sibling
-//! batteries document:
-//!
-//! ```sh
-//! SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_skin_admission -- \
-//!     --ignored --nocapture
-//! ```
+//! Run the two device tests with a Vulkan drawable and validation.
+//! On macOS, use the pusher_device example so SDL starts on the process
+//! main thread. Each invocation runs one case.
 //!
 //! - `pusher_color_output_matches_the_cpu_oracle_on_device` — the
 //!   admitted skin's full-push pose through the renderer, the
@@ -69,8 +62,8 @@ use engine_slice::corner_scene::corner_bounds;
 /// The digest grid's sample count (the headless battery's own).
 const SAMPLES: usize = 64;
 
-/// The shadow-map comparison tolerance (the populated gate's own
-/// corrected constant — run 45493567733's per-class census).
+/// Original Pusher pin from the software rasterizer census. Keep this
+/// separate from the broader populated test's hardware tolerance.
 const POPULATED_MAP_TOLERANCE: f32 = 3.0e-7;
 
 /// The FNV-1a 64-bit constants (the repo's standard — the same
@@ -89,8 +82,8 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// is byte-equal to the renderer's `skinned_humanoid_mesh` — the
 /// mesh the skinned pipeline uploads is the admitted asset's mesh
 /// (two emissions of engine-animation's one authored table, pinned).
-#[test]
-fn the_renderer_palette_bytes_match_the_cpu_pose_digest() {
+#[cfg_attr(test, test)]
+pub fn the_renderer_palette_bytes_match_the_cpu_pose_digest() {
     let skin = pusher_skin_asset();
     let oracle = skin.pose_block_digest(SAMPLES);
 
@@ -137,8 +130,8 @@ fn the_renderer_palette_bytes_match_the_cpu_pose_digest() {
 /// and preserves its authored extents (the rigid-rectangle model
 /// the dead-on camera derivation needs). PRINTS the measured values
 /// the device legs' doc comments cite.
-#[test]
-fn the_device_fixture_discriminates_cpu_side() {
+#[cfg_attr(test, test)]
+pub fn the_device_fixture_discriminates_cpu_side() {
     let (block, rectangle) = push_fixture_rectangle();
     let instance = pusher_instance();
 
@@ -403,9 +396,9 @@ fn sdl_lock() -> std::sync::MutexGuard<'static, ()> {
 /// skinned rectangle (self-adjusting: the derivation crosses in
 /// `push_fixture_rectangle` prove the rectangle before any pixel is
 /// asserted).
-#[test]
-#[ignore = "requires SDL_VIDEODRIVER=offscreen and a software Vulkan ICD (lavapipe); the dev pod needs the user-local ICD setup (see render_overflow) — PENDING-OWNER (the R4-1b device legs)"]
-fn pusher_color_output_matches_the_cpu_oracle_on_device() {
+#[cfg_attr(test, test)]
+#[cfg_attr(test, ignore = "requires a Vulkan drawable and validation layers")]
+pub fn pusher_color_output_matches_the_cpu_oracle_on_device() {
     let _guard = sdl_lock();
     let (block, fixture) = push_fixture_rectangle();
     let instance = pusher_instance();
@@ -630,6 +623,7 @@ fn pusher_color_output_matches_the_cpu_oracle_on_device() {
             }
         }
     }
+    check_validation(&renderer);
     assert!(
         differing > 1000,
         "the push pose visibly changes the frame ({differing} pixels differ from rest)"
@@ -640,22 +634,33 @@ fn pusher_color_output_matches_the_cpu_oracle_on_device() {
     );
 }
 
-/// THE SHADOW DEVICE LEG (pending-owner — the commands in the module
-/// docs): the same pose's shadow-map output against the populated
+fn check_validation(renderer: &Renderer) {
+    let stats = renderer.stats();
+    println!(
+        "{}: {} validation warnings, {} errors",
+        stats.gpu_name, stats.validation_warnings, stats.validation_errors
+    );
+    assert_eq!((stats.validation_warnings, stats.validation_errors), (0, 0));
+}
+
+/// THE SHADOW DEVICE LEG: the same pose's shadow-map output against the populated
 /// raycaster, DIFFERENTIAL rest-vs-push — the form the Era-2
 /// populated gate's own density lesson prescribes for a single
 /// figure (the npc class's texel bucket is a presence proof, not a
 /// coverage proof; the moved cast's depths are carried where the
 /// comparison exists). Every texel whose CPU expectation differs
 /// between the rest and pushed occluders is compared at BOTH poses
-/// against the GPU map within the populated tolerance, and the GPU
-/// maps themselves must differ (the shadow moves with the pose).
-#[test]
-#[ignore = "requires SDL_VIDEODRIVER=offscreen and a software Vulkan ICD (lavapipe); the dev pod needs the user-local ICD setup (see render_overflow) — PENDING-OWNER (the R4-1b device legs)"]
-fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
+/// against the GPU map within the Pusher tolerance. The CPU and GPU
+/// must agree on exactly which texels moved.
+#[cfg_attr(test, test)]
+#[cfg_attr(test, ignore = "requires a Vulkan drawable and validation layers")]
+pub fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
     let _guard = sdl_lock();
     let (block, _fixture) = push_fixture_rectangle();
-    let instance = pusher_instance();
+    // At the road origin the 22 m southwest building hides the whole
+    // actor from the daylight. Along the east road the light clears it.
+    let mut instance = pusher_instance();
+    instance.transform.pos[0] = 10.5;
     let rest = engine_animation::rest_pose_block();
 
     let mut app = ShellApp::new(ShellConfig {
@@ -716,7 +721,7 @@ fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
             &matrix,
             eye,
             light,
-            None,
+            Some(engine_slice::corner_demo::demo_bias()),
             corner_bounds(),
             Some(rest_population),
             None,
@@ -747,7 +752,7 @@ fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
             &matrix,
             eye,
             light,
-            None,
+            Some(engine_slice::corner_demo::demo_bias()),
             corner_bounds(),
             Some(pushed_population),
             None,
@@ -760,23 +765,38 @@ fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
     let pushed_map = renderer.take_shadow_map_capture().unwrap().unwrap();
     assert_eq!(pushed_map.extent, shadows::SHADOW_MAP_EXTENT);
 
-    // THE DIFFERENTIAL: every texel whose CPU expectation moves
-    // between the poses is compared at BOTH poses; the GPU maps
-    // differ on at least the moved cast.
     let extent = rest_map.extent;
+    let area = (extent as usize).pow(2);
+    assert_eq!(rest_map.depths.len(), area);
+    assert_eq!(pushed_map.depths.len(), area);
+    // Opt-in audit trail. Preserve the exact compared f32 values so a
+    // reviewer can recompute every error without reading rounded floats.
+    let trace = std::env::var_os("POSTRUST_SHADOW_TEXELS").is_some();
     let mut cpu_differing = 0usize;
     let mut gpu_differing = 0usize;
     let mut compared = 0usize;
     let mut max_error = 0.0f32;
+    let mut mismatches = 0usize;
+    let mut worst = None;
     for y in 0..extent {
         for x in 0..extent {
             let at_rest =
                 map_texel_depth_populated(&cascade, boxes, &rest_occluders, &[], x, y, extent);
             let pushed =
                 map_texel_depth_populated(&cascade, boxes, &pushed_occluders, &[], x, y, extent);
-            let cpu_moves = at_rest.depth != pushed.depth;
+            // Validate both complete maps before filtering to the moved cast.
             let index = (y * extent + x) as usize;
-            let gpu_moves = rest_map.depths[index] != pushed_map.depths[index];
+            let gpu_rest = rest_map.depths[index];
+            let gpu_push = pushed_map.depths[index];
+            for depth in [at_rest.depth, pushed.depth, gpu_rest, gpu_push] {
+                assert!(
+                    (0.0..=1.0).contains(&depth),
+                    "invalid depth {depth} at ({x},{y})"
+                );
+            }
+            let cpu_moves = at_rest.depth != pushed.depth;
+            let gpu_moves = gpu_rest != gpu_push;
+            assert_eq!(gpu_moves, cpu_moves, "movement mismatch at ({x},{y})");
             if gpu_moves {
                 gpu_differing += 1;
             }
@@ -784,24 +804,25 @@ fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
                 continue;
             }
             cpu_differing += 1;
-            // The moved cast's depths are correct at BOTH poses
-            // (the find-14 discipline: reject nonfinite or
-            // out-of-range GPU depth first).
-            for (gpu, expected) in [
-                (rest_map.depths[index], at_rest.depth),
-                (pushed_map.depths[index], pushed.depth),
+            for (pose, gpu, expected) in [
+                ("rest", gpu_rest, at_rest.depth),
+                ("push", gpu_push, pushed.depth),
             ] {
-                assert!(
-                    gpu.is_finite() && (0.0..=1.0 + 1e-6).contains(&gpu),
-                    "texel ({x},{y}): the GPU depth {gpu} is out of range"
-                );
+                if trace {
+                    println!(
+                        "texel,{x},{y},{pose},{:08x},{:08x}",
+                        expected.to_bits(),
+                        gpu.to_bits()
+                    );
+                }
                 let error = (gpu - expected).abs();
-                max_error = max_error.max(error);
-                assert!(
-                    error <= POPULATED_MAP_TOLERANCE,
-                    "texel ({x},{y}): the moved cast's depth differs — GPU {gpu} vs CPU \
-                     {expected} (rest vs push differential)"
-                );
+                if error > max_error {
+                    max_error = error;
+                    worst = Some((x, y, gpu, expected));
+                }
+                if error > POPULATED_MAP_TOLERANCE {
+                    mismatches += 1;
+                }
                 compared += 1;
             }
         }
@@ -810,14 +831,13 @@ fn pusher_shadow_output_matches_the_cpu_raycaster_on_device() {
         "r4-1b shadow device leg: {cpu_differing} CPU-moved texels, {gpu_differing} \
          GPU-differing texels, {compared} depth comparisons, max |Δdepth| {max_error:.2e}"
     );
-    assert!(
-        cpu_differing > 0,
-        "the push pose moves the CPU-expected cast (the fixture's AABBs differ)"
+    check_validation(&renderer);
+    assert_eq!(
+        mismatches, 0,
+        "depth errors above {POPULATED_MAP_TOLERANCE}, worst (x,y,GPU,CPU) {worst:?}"
     );
-    assert!(
-        gpu_differing > 0,
-        "the push pose moves the GPU shadow map (the shadow follows the admitted asset's pose)"
-    );
+    // Keep the measured fixture coverage in sync with check-pusher-graphics.py.
+    assert_eq!((cpu_differing, gpu_differing, compared), (76, 76, 152));
 }
 
 /// The ground-patch orthographic camera (the render_shadows gate's

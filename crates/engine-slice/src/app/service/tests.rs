@@ -302,6 +302,8 @@ fn the_service_validates_edits_and_keeps_no_ops_honest() {
     ));
     assert_eq!(service.object().translation, [1.0, 2.0, 3.0]);
     service.close().unwrap();
+    attachment_classification_covers_combined_successors(&root);
+    skin_reference_validation_is_feature_independent(&root);
     remove_scratch_root(&root);
 }
 
@@ -438,6 +440,322 @@ fn raw_saves_refuse_watermark_regression_and_d2_structure_changes() {
     remove_scratch_root(&root);
 }
 
+/// Attachment classification follows existing rows, not collection lengths.
+/// Combined successors must not hide an attachment edit or misclassify a
+/// same-count structural replacement as one.
+fn attachment_classification_covers_combined_successors(root: &Path) {
+    let dir = root.join("classification");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let second = service
+        .create_object("Second".to_owned(), [1.0, 0.0, 0.0])
+        .unwrap();
+    let first_art = service
+        .register_asset(
+            AssetKind::StaticMesh,
+            admitted_asset("postrust/test/classification-first/1", b"first"),
+        )
+        .unwrap()
+        .reference;
+    let second_art = service
+        .register_asset(
+            AssetKind::StaticMesh,
+            admitted_asset("postrust/test/classification-second/1", b"second"),
+        )
+        .unwrap()
+        .reference;
+
+    let mut attached = service.object_with(1).unwrap().clone();
+    attached.assets.push(first_art);
+    let mut combined = service.document().with_object(attached).unwrap();
+    combined.remove(second).unwrap();
+    assert!(
+        service.validate_revision_references(&combined).unwrap(),
+        "an attachment edit remains visible when another object is removed"
+    );
+
+    let mut replacement = service.document().clone();
+    replacement.remove(1).unwrap();
+    replacement
+        .create("Replacement".to_owned(), [2.0, 0.0, 0.0])
+        .unwrap();
+    assert_eq!(
+        replacement.objects().len(),
+        service.document().objects().len()
+    );
+    assert!(
+        !service.validate_revision_references(&replacement).unwrap(),
+        "a same-count structural replacement is not an attachment edit"
+    );
+
+    let definition = service
+        .create_definition("Kit".to_owned(), vec![first_art])
+        .unwrap();
+    let mut edited = service.definition_with(definition).unwrap().clone();
+    edited.assets = vec![second_art];
+    let mut definition_edit = service.document().clone();
+    definition_edit.remove_definition(definition).unwrap();
+    definition_edit = definition_edit.with_restored_definition(edited).unwrap();
+    assert!(
+        service
+            .validate_revision_references(&definition_edit)
+            .unwrap(),
+        "an existing definition's reference edit is an attachment edit"
+    );
+
+    let mut creation = service.document().clone();
+    creation
+        .create_definition("Unused".to_owned(), vec![first_art])
+        .unwrap();
+    assert!(
+        !service.validate_revision_references(&creation).unwrap(),
+        "a new definition belongs to structural history, not attachment invalidation"
+    );
+    service.close().unwrap();
+}
+
+/// The single-player rule is feature-independent. Direct and inherited
+/// references on one object count once, unused definitions do not count,
+/// restoration rechecks the complete room, and transform-only saves keep
+/// their existing independence even for a seeded legacy conflict.
+fn skin_reference_validation_is_feature_independent(root: &Path) {
+    for inherited in [false, true] {
+        let dir = root.join(if inherited {
+            "skin-inherited"
+        } else {
+            "skin-direct"
+        });
+        let mut service = ProjectService::create(&dir).unwrap();
+        let skin = service
+            .register_asset(
+                AssetKind::SkinnedMesh,
+                crate::admitted_skin::pusher_skin_source_bytes(),
+            )
+            .unwrap()
+            .reference;
+        let definition = service
+            .create_definition("Player".to_owned(), vec![skin])
+            .unwrap();
+        let player = service
+            .create_object("Player".to_owned(), [0.0, 0.0, 2.5])
+            .unwrap();
+        if inherited {
+            service
+                .set_object_definition(player, Some(definition))
+                .unwrap();
+        }
+        // With `inherited`, this same object carries the skin both ways and
+        // still counts as one placement. The unused definition is inert.
+        service.attach_asset(player, skin).unwrap();
+        service
+            .create_definition("Unused".to_owned(), vec![skin])
+            .unwrap();
+        let plain = service
+            .create_object("Plain".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+
+        let mut second = service.object_with(plain).unwrap().clone();
+        second.assets.push(skin);
+        let conflicting = service.document().with_object(second).unwrap();
+        assert!(
+            service.validate_revision_references(&conflicting).is_err(),
+            "a second placement refuses before any journal work"
+        );
+
+        // Seed the legacy conflict through the test-only persistence seam,
+        // then use the real structural restoration door against it.
+        let outcome = service
+            .append_document_for_test(&conflicting, None, || Ok(()))
+            .unwrap();
+        assert!(matches!(outcome, AppendOutcome::Accepted { .. }));
+        service.close().unwrap();
+        let mut service = ProjectService::open(&dir).unwrap();
+        let removed = service.remove_object(player).unwrap();
+        let saved = service.document().encode();
+        assert!(
+            service.restore_object(removed.clone()).is_err(),
+            "restoration refuses to mint a second player"
+        );
+        assert_eq!(service.document().encode(), saved);
+
+        let restored = service.document().with_restored_object(removed).unwrap();
+        service
+            .append_document_for_test(&restored, None, || Ok(()))
+            .unwrap();
+        service.close().unwrap();
+        let mut service = ProjectService::open(&dir).unwrap();
+        let mut moved = service.object_with(plain).unwrap().clone();
+        moved.translation[0] = 2.0;
+        let transformed = service.document().with_object(moved).unwrap();
+        let outcome = service.save_document(&transformed).unwrap();
+        assert!(
+            outcome.changed,
+            "a transform-only revision remains independent of reference validation"
+        );
+        service.close().unwrap();
+    }
+}
+
+/// History must recheck the object against the room at restore time,
+/// including when the player comes entirely from a shared definition.
+#[cfg(feature = "presentation")]
+fn player_restoration_is_transactional(root: &Path, inherited: bool) {
+    let dir = root.join(if inherited { "inherited" } else { "direct" });
+    let mut project = ProjectService::create(&dir).unwrap();
+    let skin = project
+        .register_asset(
+            AssetKind::SkinnedMesh,
+            crate::admitted_skin::pusher_skin_source_bytes(),
+        )
+        .unwrap()
+        .reference;
+    let definition = project
+        .create_definition("Player".into(), vec![skin])
+        .unwrap();
+    let player = project
+        .create_object("Player".into(), [0., 0., 2.5])
+        .unwrap();
+    if inherited {
+        project
+            .set_object_definition(player, Some(definition))
+            .unwrap();
+    } else {
+        project.attach_asset(player, skin).unwrap();
+    }
+    project.assign_collider(player).unwrap();
+    let removed = project.remove_object(player).unwrap();
+    project.record_removed(removed).unwrap();
+    project.set_object_definition(1, Some(definition)).unwrap();
+    let saved = project.document().encode();
+    for reopen in [false, true] {
+        if reopen {
+            project.close().unwrap();
+            project = ProjectService::open(&dir).unwrap();
+        }
+        let depth = project.undo_depth();
+        assert!(
+            project
+                .undo()
+                .unwrap_err()
+                .to_string()
+                .contains("only one Pusher")
+        );
+        assert_eq!(project.undo_depth(), depth);
+        assert!(!project.can_redo());
+        assert_eq!(project.document().encode(), saved);
+        assert_eq!(project.load_document().unwrap().encode(), saved);
+    }
+    // Removing the conflict allows the very same step to be retried.
+    project.set_object_definition(1, None).unwrap();
+    assert!(project.undo().unwrap().applied);
+    project.derive_saved_play_for_object(1).unwrap();
+    let saved = project.document().encode();
+    assert!(project.set_object_definition(1, Some(definition)).is_err());
+    assert!(project.attach_asset(1, skin).is_err());
+    assert_eq!(project.load_document().unwrap().encode(), saved);
+    assert!(project.can_redo());
+    assert!(!project.set_object_definition(1, None).unwrap().changed);
+    assert!(project.can_redo());
+    // Keep another removed player for a record-less restore between
+    // undo and redo. A stale redo must not mint a second placement.
+    assert!(project.redo().unwrap().applied);
+    project.set_object_definition(1, Some(definition)).unwrap();
+    let other = project.remove_object(1).unwrap();
+    assert!(project.undo().unwrap().applied);
+    let restored = project.object_with(player).unwrap().clone();
+    project.record_created(restored).unwrap();
+    assert!(project.undo().unwrap().applied);
+    project.restore_object(other).unwrap();
+    let saved = project.document().encode();
+    assert!(
+        project
+            .redo()
+            .unwrap_err()
+            .to_string()
+            .contains("only one Pusher")
+    );
+    assert!(project.can_redo());
+    assert_eq!(project.document().encode(), saved);
+    assert_eq!(project.load_document().unwrap().encode(), saved);
+    project.set_object_definition(1, None).unwrap();
+    assert!(!project.can_redo());
+    project.close().unwrap();
+}
+
+/// Existing-definition edits clear redo only after acceptance; an
+/// uncertain append preserves both the known-good document and the branch.
+#[cfg(feature = "presentation")]
+fn attachment_redo_is_transactional(root: &Path) {
+    let dir = root.join("definition-redo");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let first = service
+        .register_asset(
+            AssetKind::StaticMesh,
+            admitted_asset("postrust/test/redo-first/1", b"first"),
+        )
+        .unwrap()
+        .reference;
+    let second = service
+        .register_asset(
+            AssetKind::StaticMesh,
+            admitted_asset("postrust/test/redo-second/1", b"second"),
+        )
+        .unwrap()
+        .reference;
+    let definition = service
+        .create_definition("Kit".to_owned(), vec![first])
+        .unwrap();
+    service.move_object(1, [1.0, 0.0, 0.0]).unwrap();
+    assert!(service.undo().unwrap().applied);
+    assert!(service.can_redo());
+
+    let mut edited = service.definition_with(definition).unwrap().clone();
+    edited.assets = vec![second];
+    let mut candidate = service.document().clone();
+    candidate.remove_definition(definition).unwrap();
+    candidate = candidate.with_restored_definition(edited).unwrap();
+    let outcome = service.append_structural_document(&candidate).unwrap();
+    assert!(matches!(outcome, AppendOutcome::Accepted { .. }));
+    assert!(!service.can_redo());
+    service.close().unwrap();
+
+    let dir = root.join("uncertain-redo");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let art = service
+        .register_asset(
+            AssetKind::StaticMesh,
+            admitted_asset("postrust/test/redo-uncertain/1", b"art"),
+        )
+        .unwrap()
+        .reference;
+    service.move_object(1, [1.0, 0.0, 0.0]).unwrap();
+    assert!(service.undo().unwrap().applied);
+    assert!(service.can_redo());
+    let mut object = service.object().clone();
+    object.assets.push(art);
+    let candidate = service.document().with_object(object).unwrap();
+    let fault = SqliteFaultControl::new().arm(
+        SqliteFaultPoint::CommitFailure,
+        SqliteFaultAction::InjectError,
+    );
+    service.writer = SqliteMedium::open_with(
+        dir.join("store.db"),
+        &SqliteMediumConfig::default(),
+        Some(fault),
+    )
+    .unwrap();
+    let outcome = service.append_document(&candidate).unwrap();
+    assert_eq!(
+        outcome,
+        AppendOutcome::Unknown {
+            reason: UnknownReason::CommitUncertain
+        }
+    );
+    assert!(service.can_redo());
+    assert!(service.recovery_required());
+    assert!(service.object().assets.is_empty());
+    service.close().unwrap();
+}
+
 /// D2 (e): undo/redo are service operations, and the journal is
 /// the durable history: a restart rebuilds the tail while the
 /// in-session op stack starts empty.
@@ -445,6 +763,10 @@ fn raw_saves_refuse_watermark_regression_and_d2_structure_changes() {
 #[test]
 fn the_service_undoes_redoes_and_recovers_history_after_restart() {
     let root = scratch_root();
+    for inherited in [false, true] {
+        player_restoration_is_transactional(&root, inherited);
+    }
+    attachment_redo_is_transactional(&root);
     let dir = root.join("project");
     let mut service = ProjectService::create(&dir).unwrap();
     let id = service.object().id;
@@ -2280,8 +2602,87 @@ fn the_service_derives_an_isolated_play_instance() {
     assert_eq!(service.object().translation, [1.5, 0.0, -2.0]);
     drop(play);
     assert_eq!(service.document(), &authored, "stopping is dropping");
+    measure_checked_start(&mut service);
     service.close().unwrap();
     remove_scratch_root(&root);
+}
+
+/// Compare checked startup to the legacy translation-only oracle on
+/// supported rooms. All fixture writes and comparisons are outside timing.
+fn measure_checked_start(service: &mut ProjectService) {
+    let art = service
+        .register_asset(
+            AssetKind::StaticMesh,
+            admitted_asset("postrust/test-derivation/1", b"shared"),
+        )
+        .unwrap()
+        .reference;
+    let shared = service
+        .create_definition("Shared".into(), vec![art])
+        .unwrap();
+    let root = service.object().id;
+    let mut ids = Vec::new();
+    for count in [8, 32, 64] {
+        let mut authored = service.document().clone();
+        while ids.len() < count {
+            ids.push(
+                authored
+                    .create(format!("Box {}", ids.len()), [1. / 128., 0., 0.])
+                    .unwrap(),
+            );
+        }
+        for shape in ["siblings", "chain", "shared-definition", "direct-repeat"] {
+            let mut parent = root;
+            for &id in &ids {
+                let mut object = authored
+                    .objects()
+                    .iter()
+                    .find(|o| o.id == id)
+                    .unwrap()
+                    .clone();
+                object.parent = Some(parent);
+                object.definition = (shape == "shared-definition").then_some(shared);
+                object.assets.clear();
+                if shape == "direct-repeat" {
+                    object.assets.push(art);
+                }
+                if shape == "chain" {
+                    parent = id;
+                }
+                authored = authored.with_object(object).unwrap();
+            }
+            let saved = service.append_structural_document(&authored).unwrap();
+            assert!(matches!(saved, AppendOutcome::Accepted { .. }));
+            let baseline = service.derive_saved_play_instance();
+            let derive = || service.derive_saved_play_instance_checked().unwrap();
+            let proxies = |play: &PlaySession| {
+                play.collision_world()
+                    .colliders()
+                    .iter()
+                    .map(|c| (c.min.map(f32::to_bits), c.max.map(f32::to_bits)))
+                    .collect::<Vec<_>>()
+            };
+            let expected = proxies(&baseline);
+            let warm = derive();
+            assert_eq!(proxies(&warm), expected);
+            assert_eq!(warm.dynamics_state(), baseline.dynamics_state());
+            assert_eq!(warm.readout(), baseline.readout());
+            let (calls, bytes, _) = crate::test_allocations::measure(1, derive);
+            let mut samples = [0; 101];
+            for sample in &mut samples {
+                let start = std::time::Instant::now();
+                let session = derive();
+                *sample = start.elapsed().as_nanos();
+                assert_eq!(proxies(&session), expected);
+            }
+            samples.sort_unstable();
+            println!(
+                "PLAY_START shape={shape} children={count} samples=101 median_ns={} p99_ns={} allocations={calls} bytes={bytes}",
+                samples[50], samples[99]
+            );
+            assert_eq!(service.document().encode(), authored.encode());
+        }
+    }
 }
 
 /// D2 (g): reopen-and-walk is the interruption recovery. An

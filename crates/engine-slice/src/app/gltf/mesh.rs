@@ -18,7 +18,7 @@ const TARGET_ELEMENT_ARRAY_BUFFER: u32 = 34963;
 /// One bufferView as the subset reads it — the validated facts the
 /// accessor reads consume (the messages name the table indices at
 /// the error sites, from the walk's own locals).
-struct ViewSpec {
+pub(super) struct ViewSpec {
     byte_offset: usize,
     byte_length: usize,
     target: Option<u32>,
@@ -26,20 +26,23 @@ struct ViewSpec {
 
 /// One accessor as the subset reads it, with the role that pinned
 /// its expectations (POSITION, NORMAL, TEXCOORD_0, indices).
-struct AccessorSpec {
+pub(super) struct AccessorSpec {
     component: u32,
-    count: usize,
+    pub(super) count: usize,
     /// The accessor's element size in bytes — the validated shape's
     /// row width (the slice arithmetic's unit, carried so the decode
     /// never re-derives it).
-    element: usize,
+    pub(super) element: usize,
     /// The accessor's data start inside the whole buffer — the
     /// decode's base offset (the slice bounds were validated at
     /// read).
-    data_at: usize,
+    pub(super) data_at: usize,
 }
 
-fn read_views(root: &[(String, Json)], data: &[u8]) -> Result<Vec<ViewSpec>, ImportRefusal> {
+pub(super) fn read_views(
+    root: &[(String, Json)],
+    data: &[u8],
+) -> Result<Vec<ViewSpec>, ImportRefusal> {
     let views_table = member(root, "bufferViews").ok_or_else(|| {
         ImportRefusal::Subset(
             "the document has no 'bufferViews' member — the one primitive's accessors \
@@ -122,7 +125,10 @@ fn read_views(root: &[(String, Json)], data: &[u8]) -> Result<Vec<ViewSpec>, Imp
             )));
         }
         let target = match member(view, "target") {
-            Some(value) => Some(expect_index(value, "target")? as u32),
+            Some(value) => Some(
+                u32::try_from(expect_index(value, "target")?)
+                    .map_err(|_| ImportRefusal::Subset("bufferView target out of range".into()))?,
+            ),
             None => None,
         };
         views.push(ViewSpec {
@@ -329,7 +335,7 @@ fn decode(
 /// resolved into the buffer. Every shape the role cannot read
 /// refuses with the boundary named (componentType, type, count,
 /// normalized, sparse, alignment, the slice bounds).
-fn read_accessor(
+pub(super) fn read_accessor(
     table: &[Json],
     views: &[ViewSpec],
     used_accessors: &mut [bool],
@@ -380,7 +386,13 @@ fn read_accessor(
     for name in ["min", "max"] {
         if let Some(bounds) = member(entry, name) {
             let bounds = expect_array(bounds, name)?;
-            let expected = if role == "TEXCOORD_0" { 2 } else { 3 };
+            let expected = match role {
+                "TEXCOORD_0" => 2,
+                "time" => 1,
+                "JOINTS_0" | "WEIGHTS_0" | "rotation" => 4,
+                "inverseBindMatrices" => 16,
+                _ => 3,
+            };
             if bounds.len() != expected {
                 return Err(ImportRefusal::Subset(format!(
                     "accessor {index}'s {name} carries {} components — the {role} \
@@ -409,17 +421,22 @@ fn read_accessor(
             views.len()
         ))
     })?;
-    let component = expect_index(
+    let component = u32::try_from(expect_index(
         member(entry, "componentType").ok_or_else(|| {
             ImportRefusal::Subset(format!(
                 "accessor {index} (the primitive's {role}) has no componentType"
             ))
         })?,
         "componentType",
-    )? as u32;
+    )?)
+    .map_err(|_| ImportRefusal::Subset("componentType out of range".into()))?;
     let (admitted, expected_type, element) = match role {
-        "POSITION" | "NORMAL" => (component == COMPONENT_FLOAT, "VEC3", 12),
+        "time" => (component == COMPONENT_FLOAT, "SCALAR", 4),
+        "translation" | "POSITION" | "NORMAL" => (component == COMPONENT_FLOAT, "VEC3", 12),
         "TEXCOORD_0" => (component == COMPONENT_FLOAT, "VEC2", 8),
+        "inverseBindMatrices" => (component == COMPONENT_FLOAT, "MAT4", 64),
+        "JOINTS_0" => (component == 5121, "VEC4", 4),
+        "rotation" | "WEIGHTS_0" => (component == COMPONENT_FLOAT, "VEC4", 16),
         _ => (
             component == COMPONENT_UNSIGNED_SHORT || component == COMPONENT_UNSIGNED_INT,
             "SCALAR",
@@ -431,7 +448,9 @@ fn read_accessor(
         ),
     };
     if !admitted {
-        let readable = if role == "indices" {
+        let readable = if role == "JOINTS_0" {
+            "UNSIGNED_BYTE (5121)"
+        } else if role == "indices" {
             "UNSIGNED_SHORT (5123) or UNSIGNED_INT (5125)"
         } else {
             "FLOAT (5126)"
@@ -484,6 +503,14 @@ fn read_accessor(
     };
     // The view's target, when declared, must match its use.
     if let Some(target) = view.target {
+        if matches!(
+            role,
+            "translation" | "rotation" | "time" | "inverseBindMatrices"
+        ) {
+            return Err(ImportRefusal::Subset(format!(
+                "{role} must not use a GPU buffer target"
+            )));
+        }
         let expected = if role == "indices" {
             TARGET_ELEMENT_ARRAY_BUFFER
         } else {

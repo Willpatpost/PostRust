@@ -187,12 +187,14 @@ impl EditorInput {
                 hub.apply(Action::Pause);
                 self.redraw = true;
             }
+            // The observer also receives raw presses the shell rejected
+            // while inactive. They must not pause, resume or step Play.
             Event::KeyDown {
                 keycode: Some(key),
                 keymod,
                 repeat,
                 ..
-            } => {
+            } if !hub.playing() || input.is_held(*key) => {
                 let shortcut = keymod.intersects(
                     KeyModifiers::LCTRLMOD
                         | KeyModifiers::RCTRLMOD

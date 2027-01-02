@@ -215,3 +215,97 @@ fn read_only_audit_validates_and_refuses_appends() {
     assert!(matches!(refused, Err(MediumError::Sqlite { .. })));
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn busy_timeout_is_checked_before_creation_and_preserves_millisecond_truncation() {
+    let path = temp_db("timeout");
+    let maximum = Duration::from_millis(i32::MAX as u64);
+    for busy_timeout in [maximum + Duration::from_millis(1), Duration::MAX] {
+        assert!(matches!(
+            SqliteMedium::open_with(&path, &SqliteMediumConfig { busy_timeout }, None),
+            Err(MediumError::Sqlite {
+                op: "validate busy_timeout",
+                ..
+            })
+        ));
+        assert!(!path.exists());
+    }
+    let fraction = Duration::from_nanos(999_999);
+    for busy_timeout in [Duration::ZERO, fraction, maximum, maximum + fraction] {
+        let db =
+            SqliteMedium::open_with(&path, &SqliteMediumConfig { busy_timeout }, None).unwrap();
+        let actual: i64 = db
+            .conn
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(actual as u128, busy_timeout.as_millis());
+        assert!(db.conn.busy_timeout(Duration::MAX).is_err());
+        let unchanged: i64 = db
+            .conn
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(unchanged, actual);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "pin the compatibility-only cleanup behavior"
+)]
+fn deferred_constraint_distinguishes_commit_from_successful_cleanup() {
+    let path = temp_db("deferred");
+    let mut conn = Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "PRAGMA foreign_keys=ON;
+        CREATE TABLE parent(id INTEGER PRIMARY KEY);
+        CREATE TABLE child(p REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);",
+    )
+    .unwrap();
+    for cleanup in [false, true] {
+        let mut tx = conn.transaction().unwrap();
+        tx.execute("INSERT INTO child VALUES(1)", []).unwrap();
+        if cleanup {
+            tx.set_drop_behavior(compat::DropBehavior::Commit);
+            tx.finish().unwrap();
+        } else {
+            let error = tx.commit().unwrap_err();
+            assert_eq!(error.sqlite_extended_error_code(), Some(787));
+        }
+        assert!(conn.is_autocommit());
+        let reader = Connection::open(&path).unwrap();
+        let rows: i64 = reader
+            .query_row("SELECT count(*) FROM child", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
+    let tx = conn.transaction().unwrap();
+    tx.execute_batch("INSERT INTO child VALUES(1); INSERT INTO parent VALUES(1);")
+        .unwrap();
+    tx.commit().unwrap();
+    assert!(conn.is_autocommit());
+    drop(conn);
+    let rows: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT count(*) FROM child", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 1);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn sql_extension_loading_is_denied_on_a_provider_connection() {
+    let path = temp_db("extensions");
+    let db = SqliteMedium::open(&path).unwrap();
+    let err = db
+        .conn
+        .execute_batch("SELECT load_extension('postrust-disabled');")
+        .unwrap_err();
+    assert!(
+        matches!(err, compat::Error::SqliteFailure(_, Some(ref message)) if message.contains("not authorized")),
+        "{err:?}"
+    );
+    drop(db);
+    std::fs::remove_file(path).unwrap();
+}

@@ -26,11 +26,115 @@ folded before every landing; the `engine-ci.yml` pen order for pin
 companions stands; rulings arrive as commits on main — pull before acting on
 a gated item.
 
-## Marquee street candidate
+## Product status
 
-Based on #361 (`7845514a`). [Marquee street](DECISIONS.md#marquee-street)
+The owner approved the [full architecture and product plan](../PostRust-architecture-and-product-plan.md)
+and milestone pushes on `mvp/pusher-integration`. Follow [PR #363](https://github.com/Willpatpost/PostRust/pull/363)
+for the rolling head. Older entries below retain their original scope.
+The reference to “current main” in owner-maintained AGENTS.md dates to #359.
+
+### M1 implementation and remaining gates
+
+The [M0 commit](https://github.com/Willpatpost/PostRust/commit/cd0d28473c54c0c3b15f8d928c854345c52d716e)
+passed [28/28 hosted jobs](https://github.com/Willpatpost/PostRust/actions/runs/53063990990).
+The following M1 changes are ready for review. The milestone stays open
+until the required physical and independent evidence is accepted.
+
+| Boundary | Witness | Outstanding |
+| --- | --- | --- |
+| Checked Play | [Hub tests](../../crates/engine-slice/src/app/hub/battery.rs) compare a working parent and child against saved transforms through Stop, save and reopen. Pusher compares individual ticks, batched frames without audio and scripted inputs including jump, look, focus cancellation and recontact. [Play and swapchain tests](../MVP-PUSHER-INTEGRATION.md#m1-play-and-swapchain-replacement) cover outstanding ticks, a paused step and frozen-pose replacement. [Focus recovery](../MVP-PUSHER-INTEGRATION.md#m1-focus-recovery) covers queued presses and relative motion across inactive polls. | Physical focus and pointer recovery across platforms. |
+| SQLite | [Configuration and commit decisions](DECISIONS.md#m1-sqlite-configuration-and-transaction-outcomes) cover typed refusal before file creation, cleanup semantics and SQL extension denial. | Other hosts verify their platform counts in CI. |
+| Recovery | [Interruption and retention tests](../MVP-PUSHER-INTEGRATION.md#m1-interruption-and-retention-checks) cover import, backup, restore, the oldest of 128 undo steps, the next eviction and an active reader spanning SQLite reclamation. [Restore ownership](DECISIONS.md#m1-restore-directory-ownership) covers linked destinations, exclusive claims and rollback with borrowed directories. [Backup isolation](DECISIONS.md#m1-backup-isolation) checks the pair without adjacent SQLite files. | Long-duration disk and memory recovery, real power interruption and valuable-data approval remain separate. Use disposable projects only. |
+| Graphics | [Device protocol and comparisons](../MVP-PUSHER-INTEGRATION.md#architecture-milestone-m1-graphics-comparison) retain raw depth and exact color comparisons. [Linux CI evidence](../MVP-PUSHER-INTEGRATION.md#m1-linux-graphics-evidence) separates Pusher color, shadow and verification exits and checks Marquee indexing and culling separately. | [Filtered packing](../MVP-PUSHER-INTEGRATION.md#m1-filtered-panel-correction) matches the 14 original Apple M1 debug views locally. Independent review, physical depth, listening and merge remain pending. |
+
+### M2 application behavior
+
+The owner authorized starting M2 after the M1 implementation pass.
+The [movement policy](../../crates/engine-slice/src/movement.rs) and
+[interactive mapping](../../crates/engine-slice/src/player_controls.rs)
+follow the [application ownership decision](DECISIONS.md#m2-movement-policy).
+M1 physical and independent acceptance remain open. See the
+[scope and verification notes](../MVP-PUSHER-INTEGRATION.md#m2-movement-and-controls)
+and the [constructor inventory](../MVP-PUSHER-INTEGRATION.md#m2-presentation-ownership-inventory).
+Preview lighting shares the original bias with corner and garage.
+[Shared presentation lifetime](DECISIONS.md#m2-presentation-lifetime)
+covers the [migrated production modes](../MVP-PUSHER-INTEGRATION.md#m2-presentation-migration).
+The public census tuple remains available to device tests. CI and native
+device results remain separate from the source inventory.
+[Checked Play startup](DECISIONS.md#m2-checked-play-startup) now resolves
+editor and saved poses through the same admission path and checks the
+collision world before creating the runtime. The viewport keeps the checked
+proxies. The [derivation workload](../MVP-PUSHER-INTEGRATION.md#m2-checked-play-derivation)
+and [paired tick checks](DECISIONS.md#m2-paired-play-tick) ran locally.
+The campaign comparison covers elapsed-time debt, region changes,
+publication, recovery and retry. No new recording API was added.
+
+#### M2D verification candidate
+
+[Run 53205895833](https://github.com/Willpatpost/PostRust/actions/runs/53205895833)
+failed on `cbe1cc84`. The two exact regressions exited 101 on tree
+`5503a8af8d28540f95e5c4c3193c1e752b0e9ca0` and 0 on test-only tree
+`bb4838bea966460a8eeb67588e522fd88796101b`. The Play control now
+distinguishes pitch. The journal test checks the recovered epoch-2
+covering against the live state after refusal and compares the schedule
+again after retry. The [commands, exits and run lookup](../MVP-PUSHER-INTEGRATION.md#m2d-verification-candidate)
+include the macOS SDL harness rerun. Both heavy shards matched their
+existing pins. Match [PR checks](https://github.com/Willpatpost/PostRust/pull/363/checks)
+to the exact candidate SHA before citing a hosted result.
+
+Physical, independent-review, valuable-data, distribution and merge
+holds remain open. Next is PERSIST-01 (literal SQLite backup destinations),
+then CORE-01/02 restore integrity and WGSL-01/02 compiler correctness.
+
+### M0 baseline
+
+On 2026-12-31, `git rev-parse origin/main origin/main^{tree} HEAD HEAD^{tree}`
+identified main #362 `0c7e6c72` (tree `3f6eca58553ce08f0dcc525ecb95a1d8c948b797`)
+and MVP `f8212515` (tree `43f89745cf726b8b050656543c82a39e4cc584fd`).
+`git merge-base --is-ancestor origin/main HEAD` exited 0.
+[Hosted run 53018902185](https://github.com/Willpatpost/PostRust/actions/runs/53018902185)
+passed 28/28 on that MVP commit. GitHub's [main branch summary](https://api.github.com/repos/Willpatpost/PostRust/branches/main)
+listed 25 required contexts (three platform jobs, nine tests shards, nine heavy shards,
+four configuration jobs). The full protection endpoint returned 403. No settings changed.
+
+| Surface | Current owner and scope |
+| --- | --- |
+| Product | `engine-slice/src/app/hub/run.rs` owns the desktop shell and renderer. The hub uses working transforms. `project_cli.rs` and `app/pusher_replay.rs` use saved inputs. Both reach checked `ProjectService` derivation. |
+| Movement | `app/play.rs` owns paired movement and dynamics. `player_demo` still supplies defaults and input mapping. Preview uses `corner_demo` shadow bias. M2 owns extraction. |
+| Campaign | `sim.rs` schedules elapsed work. `orchestration.rs` gates durable progress. Preserve these distinct clocks. |
+| Other assemblies | Render, corner, garage, encounter, combat, playable, player and persistence demos construct presentation locally. Window demo uses shell only. Census, encounter benchmark and Pusher device probes have their own measurement boundaries. Inventory with `git grep -nE 'ShellApp::new|Renderer::new' -- crates/engine-slice/src` (exit 0 at the MVP baseline). |
+
+### Reproduction and holds
+
+Use the [monitored setup](../MVP-PUSHER-INTEGRATION.md#resource-limits). Save each
+binary before rebuilding at the same path. On macOS the following commands
+exited 0 with the M0 probe against the baseline binaries. CI repeats the
+comparison on Linux and Windows. This exercises CLI processes only.
+
+```bash
+pusher_run cargo build --locked -p engine-slice
+cp "$CARGO_TARGET_DIR/debug/engine-slice" "$d/base-default"
+pusher_run cargo build --locked -p engine-slice --no-default-features --features sqlite
+cp "$CARGO_TARGET_DIR/debug/engine-slice" "$d/base-sqlite"
+pusher_run python3 -X utf8 scripts/verify-pusher.py "$d/base-default" "$d/base-sqlite"
+```
+
+| Evidence | Disposition |
+| --- | --- |
+| Plain room and selection | `python3 -X utf8 scripts/verify-foundations.py` on each binary, exit 0 and identical stdout (`cmp`, exit 0). |
+| Pusher | `verify-pusher.py` pins the 150-tick bytes and challenges selection, missing collider, edited spawn, a changed impact and corrupt skin and collider files. |
+| Broader corpus | Existing hub tests cover empty scenes, reparenting, blocked spawn and failed import. `pp_b1_backup` and `cli_corpus` cover asset recovery. Extend these in M1 before changing application structure. |
+| Independent source review | Pending for the milestone changes. Collect exact diff, base, candidate and reviewer verdict. |
+| Physical graphics | **HOLD** for independent Pusher depth at 3 × 10⁻⁷. The 2.38 × 10⁻⁷ figure is owner-reported. See the M1 follow-up above for separate Marquee evidence. |
+| Listening and sustained hardware | Pending listening review and controlled native-panel qualification. |
+| Valuable projects, distribution and merge | Separate owner decisions remain on hold. Use disposable projects. |
+
+
+## Marquee street merge #362
+
+Merged at `0c7e6c72` after #361 (`7845514a`). [Marquee street](DECISIONS.md#marquee-street)
 records the free look controls, fixed contact geometry, pavement lighting,
-4K evidence and the open MoltenVK comparison. The changes live in
+4K evidence and the original MoltenVK comparison. The changes live in
 `crates/engine-slice/examples/night_market`.
 
 ## Coverage bloom
@@ -39,12 +143,56 @@ Based on #360 (`87d87aa0`). [Coverage bloom](DECISIONS.md#coverage-bloom)
 records the optional After Rain filter, shader and test pins, capture
 comparisons and device timings. Existing projects keep centre sampling.
 
-## Current status — 2026-12-28 (main `5e58d811`)
+## MVP pusher integration
+
+Based on `0c7e6c72ac710c649bb766569095e48bc15e4556` (`origin/main` at branch
+creation). [The MVP plan](../MVP-PUSHER-INTEGRATION.md) records the pusher
+walking skeleton, renderer correctness work, subsystem MVP order, orchestrator
+rules, and M1 baseline runbook. Branch: `mvp/pusher-integration`. Status:
+**Independent physical acceptance and merge remain on hold.** The
+[follow-up to `55b05b2c`](DECISIONS.md#public-bootstrap-and-the-error-contract)
+protects the crossing's pre-binding read, shares the creation deadline
+and preserves the primary journal failure through the standard error
+chain. The [resource runbook](../MVP-PUSHER-INTEGRATION.md#resource-limits)
+separates Mac settings from the pod allocation. The owner authorized
+committing and pushing these corrections for CI. The latest prior
+[hosted run](https://github.com/Willpatpost/PostRust/actions/runs/53012495181)
+succeeded on `55b05b2c` only. Follow PR #363 for the new head.
+
+The [room and evidence](../MVP-PUSHER-INTEGRATION.md#9-play-the-pusher-room)
+cover the bounded GLB importer (`14bebff7`), collider assignment, Play,
+impact and replay (`74508238`), native device legs (`b188539e`) and saved
+room capture plus cross-host pins (`8de68bc3`). The
+[editor and shadow checks](../MVP-PUSHER-INTEGRATION.md#editor-and-shadow-verification)
+at `839775ce` cover redo, selection, duplicate and repair behavior, preview
+limits and the owner-reported M1 measurements. The independent review of
+`5ceaf01b` requested changes. The [local candidate](../MVP-PUSHER-INTEGRATION.md#local-review-candidate)
+at source tree `b23fb836b15185142da27997b6c9d105c7359ece` addresses the
+reported gaps with regenerated local evidence; local focused exact-diff
+sessions reported closure in the sealed review report, not fresh-root
+integration acceptance. The local `engine-persist` creation-gate correction
+uses bounded acquisition and explicit owner-directed manual recovery; sealed
+stress records report 1,800 parallel and 100 sequential attempts with zero
+failures. The complete patch, including the new shader test module, and its
+fresh-archive reproduction are recorded in
+`/Users/willpatpost/.local/state/opencode/pusher-review-candidate/manifest.json`.
+The Git commit alone does not contain the raw local evidence or intermediate
+Git objects; independent verification requires the sealed package and access
+to those objects. The owner authorized the branch push on 2026-12-31. Code head
+`c97f7efe0d0a1d71dd671d7aef63b3d7a80786e6` passed hosted run `52901704234`
+with 28/28 checks and PR #363 reported `clean`; exact-head results for later
+heads are tracked by [PR #363](https://github.com/Willpatpost/PostRust/pull/363).
+No independent physical acceptance or merge approval is claimed. See the
+decisions for [Pusher corrections](DECISIONS.md#pusher-review-corrections)
+and [creation-gate recovery](DECISIONS.md#persist-race-creation-gate-and-manual-recovery)
+for guard behavior and custody limitations.
+
+## Historical status — 2026-12-28 (main `5e58d811`)
 
 - The PR **#359** baseline is merge `5e58d811dcb99f08fedda78cf0ad98317afde77c` (tree `494295b886722edbb14b32c16cde8f58e76d308d`), with parents `f59c8c67` (#358) and `d02207bc`. Git ancestry checks confirm #357, #358, `04d3ebf4`, and `86de0172` are ancestors of this HEAD.
 - E-6 is **complete**: #291 merged at `40c77918`, naga is removed, and `bash scripts/dep-census.sh` re-measured **4/4/0/12/18** at #359 on 2026-12-28. The completion record is in [DECISIONS](DECISIONS.md#e-6-completion--the-hand-rolled-wgsl-shader-compiler-naga-deleted-2026-12-18-the-arc-e60e65-merged-40c77918-the-98th-landing) and [FUTURE-SCRIPTING-AND-DEPS](FUTURE-SCRIPTING-AND-DEPS.md#the-e-6-completion-record-2026-12-18--the-arc-closed-at-40c77918).
 - Ordinary attach selects `PerMaterialSamplers` (#332); PRCOOK02 is the experimental cooked format. The accepted AliasFlood bound is 64 total loose-parsable names, and Rotate/Scale have recoverable undo ops. D2-F-24 stage 2, L5(a)/L6(a), REBOUND, the E65 PASS, and the later legacy-overlay closure are all recorded below; older contrary text is dated history.
-- The lane table below is an append-only campaign record. Dated OPEN/CANDIDATE text is historical; the latest truth-up on each row and this current-status block govern present work.
+- The lane table below is an append-only campaign record. Dated OPEN/CANDIDATE text is historical; the latest truth-up on each row and the product status above govern present work.
 
 ## Earlier landings
 

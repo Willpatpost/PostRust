@@ -661,16 +661,28 @@ impl ProjectService {
                 "the save would produce a revision the project cannot reopen: {error}"
             ))
         })?;
-        self.validate_revision_references(document)?;
+        let attachment_changed = self.validate_revision_references(document)?;
         self.runtime
             .assert_authoritative()
             .map_err(ServiceError::Refusal)?;
+        #[cfg(feature = "crash-test-seams")]
+        crate::interrupt_publication("import-before-append");
         let outcome = scene::save_document(
             &mut self.writer,
             document,
             self.runtime.spine.clock().as_u64(),
         )
         .map_err(ServiceError::Refusal)?;
+        #[cfg(feature = "crash-test-seams")]
+        if matches!(outcome, AppendOutcome::Accepted { .. }) {
+            crate::interrupt_publication("import-before-ack");
+        }
+        #[cfg(feature = "presentation")]
+        if attachment_changed && matches!(outcome, AppendOutcome::Accepted { .. }) {
+            self.ops.clear_redo();
+        }
+        #[cfg(not(feature = "presentation"))]
+        let _ = attachment_changed;
         self.absorb_outcome(document, &outcome);
         Ok(outcome)
     }
@@ -824,16 +836,27 @@ impl ProjectService {
     pub(super) fn derive_scene_play_checked(
         &self,
         held: u64,
-        position: [f32; 3],
-        pose: impl Fn(u64) -> Option<[f32; 3]>,
-        transform: impl Fn(u64) -> Option<([f32; 3], [f32; 3], [f32; 3])>,
+        world_override: Option<[f32; 3]>,
+        local: impl Fn(&SceneObject) -> ([f32; 3], [f32; 3], [f32; 3]),
     ) -> ServiceResult<PlaySession> {
-        self.first_play_object()?;
         if self.object_with(held).is_none() {
             return Err(ServiceError::Refusal(format!(
                 "the scene has no object with ID {held}"
             )));
         }
+        // One local source for transform admission and child-first
+        // composition. Only the public working-world API overrides the
+        // moving body's final position, leaving its siblings durable.
+        let pose = |id| {
+            scene::composed_world_translation_over(self.objects(), id, &|key| {
+                self.object_with(key).map(|object| local(object).0)
+            })
+        };
+        let position = world_override.or_else(|| pose(held)).ok_or_else(|| {
+            ServiceError::Refusal(format!(
+                "the scene cannot compose a Play position for object {held}"
+            ))
+        })?;
         if !position.iter().all(|value| value.is_finite()) {
             return Err(ServiceError::Refusal(format!(
                 "object {held} has a non-finite composed Play position"
@@ -841,17 +864,20 @@ impl ProjectService {
         }
 
         let mut static_poses = Vec::new();
+        let mut actor = None;
+        let mut spawn = super::play::PLAYER_SPAWN_FEET;
         for object in self.objects() {
-            let role = scene::play_collision_role(self.document(), object, held)
+            let assets = object.play_assets(self.document());
+            let role = assets.role(held).map_err(ServiceError::Refusal)?;
+            scene::validate_play_translation_only(object, local(object))
                 .map_err(ServiceError::Refusal)?;
-            let effective = transform(object.id).ok_or_else(|| {
-                ServiceError::Refusal(format!(
-                    "the scene cannot compose a Play transform for object {}",
-                    object.id
-                ))
-            })?;
-            scene::validate_play_translation_only(object, effective)
-                .map_err(ServiceError::Refusal)?;
+            if let Some(skin) = self.checked_player_skin(&assets)? {
+                if actor.is_some() {
+                    return Err("only one player collider is supported".into());
+                }
+                spawn = pose(object.id).ok_or("invalid player position")?;
+                actor = Some(Box::new(super::pusher::Pusher::new(skin, spawn)?));
+            }
             if object.id == held || role != scene::PlayCollisionRole::StaticBox {
                 continue;
             }
@@ -870,24 +896,44 @@ impl ProjectService {
             static_poses.push((object.id, object_pose));
         }
 
-        let session = PlaySession::with_boxes(
+        let room = super::play::PlayRoom::new(
             position,
             static_poses.iter().map(|(_, object_pose)| *object_pose),
         );
-        Self::validate_play_start(&session, held, &static_poses)?;
+        Self::validate_play_start(
+            room.player_world(),
+            held,
+            &static_poses,
+            spawn,
+            actor.is_some(),
+        )?;
+        let mut session = PlaySession::from_room(room, spawn);
+        #[cfg(feature = "presentation")]
+        {
+            session.proxies = Some(super::play::PlayProxies {
+                moving: held,
+                boxes: static_poses,
+            });
+        }
+        session.pusher = actor;
+        if session.pusher.is_some() {
+            session.toggle_camera();
+        }
         Ok(session)
     }
 
     /// Check the actual derived colliders in their deterministic order,
     /// refusing authored geometry outside the room or independent obstacles
-    /// blocking the fixed spawn. Overlap with the moving held body is not
-    /// refused: legacy first-step depenetration remains unchanged (CA-001).
+    /// blocking the spawn. Only the legacy fixed spawn permits overlap
+    /// with the moving body for first-step depenetration (CA-001).
     fn validate_play_start(
-        session: &PlaySession,
+        world: &engine_core::CollisionWorld,
         held: u64,
         static_poses: &[(u64, [f32; 3])],
+        spawn: [f32; 3],
+        has_pusher: bool,
     ) -> ServiceResult<()> {
-        let colliders = session.collision_world().colliders();
+        let colliders = world.colliders();
         let Some(moving) = colliders.len().checked_sub(1) else {
             return Err(ServiceError::Refusal(
                 "the derived Play world has no player spawn colliders".to_owned(),
@@ -898,7 +944,7 @@ impl ProjectService {
                 "the derived Play world has an inconsistent collider order".to_owned(),
             ));
         };
-        if let Some(bounds) = session.collision_world().bounds() {
+        if let Some(bounds) = world.bounds() {
             for (index, collider) in colliders.iter().enumerate().skip(first_authored) {
                 let outside = (0..3).any(|axis| {
                     collider.min[axis] < bounds.min[axis] || collider.max[axis] > bounds.max[axis]
@@ -916,10 +962,14 @@ impl ProjectService {
                 )));
             }
         }
-        let spawn = session.readout().player.position;
-        let (min, max) = engine_core::player_box(spawn, &session.config());
+        let (min, max) = engine_core::player_box(spawn, &crate::movement::player_config());
+        if let Some(bounds) = world.bounds()
+            && (0..3).any(|i| min[i] < bounds.min[i] || max[i] > bounds.max[i])
+        {
+            return Err("player collider is outside the room".into());
+        }
         for (index, collider) in colliders.iter().enumerate() {
-            if index == moving {
+            if index == moving && !has_pusher {
                 // CA-001: the moving held body keeps the legacy first-step
                 // depenetration path. Only independent obstacles refuse start.
                 continue;
@@ -928,6 +978,9 @@ impl ProjectService {
                 (0..3).all(|axis| min[axis] < collider.max[axis] && max[axis] > collider.min[axis]);
             if !overlaps {
                 continue;
+            }
+            if index == moving {
+                return Err("the Pusher overlaps the moving crate".into());
             }
             if index >= first_authored {
                 let id = static_poses[index - first_authored].0;
@@ -949,19 +1002,17 @@ impl ProjectService {
         &self,
         working_translation: [f32; 3],
     ) -> ServiceResult<PlaySession> {
-        self.derive_play_at(self.first_play_object()?.id, working_translation)
+        self.derive_play_at(self.first_play_object()?.id, Some(working_translation))
     }
 
-    fn derive_play_at(&self, held: u64, position: [f32; 3]) -> ServiceResult<PlaySession> {
-        self.derive_scene_play_checked(
-            held,
-            position,
-            |id| scene::composed_world_translation(self.objects(), id),
-            |id| {
-                self.object_with(id)
-                    .map(|object| (object.translation, object.rotation, object.scale))
-            },
-        )
+    fn derive_play_at(
+        &self,
+        held: u64,
+        world_override: Option<[f32; 3]>,
+    ) -> ServiceResult<PlaySession> {
+        self.derive_scene_play_checked(held, world_override, |object| {
+            (object.translation, object.rotation, object.scale)
+        })
     }
 
     /// Checked saved-project derivation over durable world coordinates.
@@ -972,17 +1023,7 @@ impl ProjectService {
     /// Use the selected object's composed position and the same scene-wide
     /// admission rules as editor Play. Selection never changes the document.
     pub fn derive_saved_play_for_object(&self, held: u64) -> ServiceResult<PlaySession> {
-        let position =
-            scene::composed_world_translation(self.objects(), held).ok_or_else(|| {
-                if self.object_with(held).is_none() {
-                    ServiceError::Refusal(format!("the scene has no object with ID {held}"))
-                } else {
-                    ServiceError::Refusal(format!(
-                        "the scene cannot compose a Play position for object {held}"
-                    ))
-                }
-            })?;
-        self.derive_play_at(held, position)
+        self.derive_play_at(held, None)
     }
 }
 

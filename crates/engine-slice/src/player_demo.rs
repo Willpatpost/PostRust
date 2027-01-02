@@ -1,12 +1,8 @@
 //! Cycle 1 P3 — the player demo (application layer).
 //!
-//! Game-side policy over the reusable engine-core mechanics
-//! (P5's engine/game boundary, as with the free-flight camera): the
-//! demo owns tuning values, key bindings, the world CONTENT (the
-//! collision boxes mirror the rendered cube field — collide-what-you-
-//! see), the input mapping from shell snapshots to `MoveIntent`s, and
-//! presentation. The engine/game boundary is exact: speeds, bindings,
-//! and world content live here and only here.
+//! The demo owns its collision world, input scripts and presentation.
+//! The interactive and headless paths share application movement settings
+//! with Play and replay. The original demo imports remain available here.
 //!
 //! Two paths:
 //!
@@ -37,9 +33,7 @@
 #[cfg(feature = "presentation")]
 use std::time::{Duration, Instant};
 
-use engine_core::{
-    CameraMode, CollisionWorld, MoveIntent, PlayerConfig, PlayerDriver, PlayerState,
-};
+use engine_core::{CameraMode, CollisionWorld, MoveIntent, PlayerDriver, PlayerState};
 // E10: the interactive half's presentation imports (renderer, shell,
 // controls, frame timing) — the headless twin below (the scripted
 // PlayerDriver runs and the trace fingerprint) needs none of them.
@@ -48,14 +42,14 @@ use engine_core::camera_pose;
 #[cfg(feature = "presentation")]
 use engine_renderer::scene::{SceneVertex, push_box};
 #[cfg(feature = "presentation")]
-use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig};
 // E10: the option fields carry the always-compiled preference
 // mirror (the fields themselves are presentation-gated with the
 // interactive half).
 #[cfg(feature = "presentation")]
 use crate::presentation_options::{PresentModePreference, ValidationPreference};
 #[cfg(feature = "presentation")]
-use engine_shell::{DriverPreference, InputSnapshot, Keycode, ShellApp, ShellConfig};
+use engine_shell::{DriverPreference, InputSnapshot, Keycode, ShellConfig};
 
 #[cfg(feature = "presentation")]
 use crate::frame_timing::FrameTiming;
@@ -64,47 +58,12 @@ use crate::math;
 #[cfg(feature = "presentation")]
 use crate::player_controls::PlayerControls;
 
-/// Demo movement tick rate (a demo policy value, not an engine-wide
-/// rate — the same reviewer clarification `sim.rs` records).
-///
-/// Relationship to [`crate::sim::DEFAULT_TICK_RATE_HZ`]: the two are
-/// deliberately independent constants that never feed one
-/// accumulator. `DEFAULT_TICK_RATE_HZ` (10 Hz) is the NPC-scheduling
-/// `SimDriver`'s demo default (the `--sim` / `--render --regions` /
-/// `--demo-persist` lineage, configurable through `SimConfig`); this
-/// 60 Hz is the player-movement fixed step — the `PlayerDriver`
-/// lineage (player, combat, encounter, playable) steps movement on
-/// it and never reads the sim default. Changing either value leaves
-/// the other's cadence untouched.
-pub const DEMO_TICK_HZ: u32 = 60;
-
-/// Mouse-look sensitivity (radians per pixel) — the free-flight
-/// camera's value, kept so the two modes feel the same.
-pub const DEMO_LOOK_SENSITIVITY: f32 = 0.0025;
-
-/// Game-side tuning: every gameplay value the demo sets (the
-/// engine-core defaults, written out here so the boundary is visible
-/// and the demo can diverge without touching the engine).
-pub fn demo_player_config() -> PlayerConfig {
-    PlayerConfig {
-        walk_speed: 4.0,
-        sprint_speed: 12.0,
-        gravity: 25.0,
-        jump_speed: 8.0,
-        terminal_fall: 50.0,
-        height: 1.7,
-        radius: 0.35,
-        eye_height: 1.6,
-        tp_distance: 4.5,
-        tp_lift: 1.2,
-        tp_min_distance: 1.2,
-        pitch_limit: 1.54,
-        // 0.0 keeps the Cycle-1 demo path bit-identical (the frozen
-        // trace's guarantee); the C2-P1 playable demo sets its own
-        // step height explicitly.
-        step_height: 0.0,
-    }
-}
+pub use crate::movement::{
+    LOOK_SENSITIVITY as DEMO_LOOK_SENSITIVITY, MOVEMENT_HZ as DEMO_TICK_HZ,
+    player_config as demo_player_config,
+};
+#[cfg(feature = "presentation")]
+pub use crate::player_controls::{MappedInput, map_intent};
 
 /// The demo collision world: the rendered scene's ground plate, its
 /// 5×5 cube field, and the three depth-demonstrator cubes — box for
@@ -146,51 +105,6 @@ pub fn demo_collision_world() -> CollisionWorld {
 /// fingerprints, replay, interaction rays — never sees this value.
 pub fn presented_player_state(driver: &PlayerDriver) -> PlayerState {
     driver.presentation_state()
-}
-
-// E10: the shell-snapshot input mapping is the interactive
-// half's (InputSnapshot/Keycode are engine-shell types).
-#[cfg(feature = "presentation")]
-/// One frame's mapped input from the shell snapshot.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct MappedInput {
-    pub intent: MoveIntent,
-    /// A camera-mode toggle was requested this frame (key edge).
-    pub toggle_camera: bool,
-}
-
-/// Maps a shell input snapshot onto a movement intent. `sprint_held`
-/// is the caller's held-key query (Shift) — the snapshot itself only
-/// carries edges and axes. Focus loss and minimization map to the
-/// neutral intent: no stuck movement across focus changes (the
-/// shell's own anti-stuck discipline, mirrored here).
-#[cfg(feature = "presentation")]
-pub fn map_intent(snapshot: &InputSnapshot, sprint_held: bool) -> MappedInput {
-    let neutral = snapshot.focus_lost || snapshot.minimized;
-    let intent = if neutral {
-        MoveIntent::default()
-    } else {
-        MoveIntent {
-            forward: snapshot.move_forward,
-            strafe: snapshot.move_strafe,
-            jump_pressed: snapshot.keys_pressed.contains(&Keycode::Space),
-            sprint: sprint_held,
-            look: (
-                // The post-orientation hardening: mouse-X is negated
-                // at the mapping — this engine's +yaw turns toward
-                // world-LEFT (look_direction = [−sin(yaw), …]), so a
-                // rightward mouse delta must produce a NEGATIVE yaw
-                // delta to turn the view right. The vertical mapping
-                // below is unchanged.
-                -snapshot.look_delta.0 * DEMO_LOOK_SENSITIVITY,
-                -snapshot.look_delta.1 * DEMO_LOOK_SENSITIVITY,
-            ),
-        }
-    };
-    MappedInput {
-        intent,
-        toggle_camera: !neutral && snapshot.keys_pressed.contains(&Keycode::C),
-    }
 }
 
 #[cfg(feature = "presentation")]
@@ -343,9 +257,6 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
         target_fps: 60,
         driver: DriverPreference::Real,
     };
-    let mut app = ShellApp::new(shell_config)?;
-    let controls = PlayerControls::load()?;
-    app.set_relative_mouse(true);
 
     // The explicit opt-in (P3): this demo's collision world IS the
     // Stage-2 cube field — collide-what-you-see requires the field.
@@ -360,8 +271,12 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
         // populations never approach the caps).
         ..Default::default()
     };
-    let mut renderer =
-        Renderer::new(app.window(), render_config).map_err(|error| error.to_string())?;
+    let mut presentation = crate::presentation::Presentation::open(
+        shell_config,
+        render_config,
+        PlayerControls::load_and_capture,
+    )?;
+    let (app, renderer, controls) = presentation.parts();
     renderer.set_overlay_enabled(options.overlay);
 
     let mut driver = PlayerDriver::new(

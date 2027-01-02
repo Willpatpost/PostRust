@@ -167,10 +167,7 @@ pub fn garage_sky() -> SkyFrame {
 /// 1024² cascade with the corner route's measured values — the
 /// scene's faces are no steeper than the corner's.
 pub fn garage_bias() -> ShadowBias {
-    ShadowBias {
-        constant: 0.0015,
-        slope_scale: 0.002,
-    }
+    crate::lighting::SCENE_SHADOW_BIAS
 }
 
 /// The shadow cascade's world AABB over the garage's mass table —

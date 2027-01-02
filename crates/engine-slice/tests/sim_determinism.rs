@@ -155,6 +155,47 @@ fn tick_rate_does_not_change_logical_results_at_equal_ticks() {
         slow, fast,
         "tick rate is timing policy, not authoritative logical state"
     );
+
+    // Give the campaign, live room and a separately configured player
+    // exactly the same wall time. Vary one rate at a time.
+    use engine_core::{CollisionWorld, MoveIntent, PlayerDriver, PlayerState};
+    use engine_slice::app::play::PlaySession;
+    use engine_slice::player_demo::{DEMO_TICK_HZ, demo_player_config};
+    assert_eq!(SimConfig::default().tick_rate_hz, 10);
+    assert_eq!(DEMO_TICK_HZ, 60);
+    for (campaign_hz, movement_hz, expected) in [
+        (10, DEMO_TICK_HZ, (1, 6, 6)),
+        (30, DEMO_TICK_HZ, (3, 6, 6)),
+        (10, 20, (1, 6, 2)),
+    ] {
+        let mut campaign = SimDriver::new(
+            NpcConfig::default(),
+            SimConfig {
+                tick_rate_hz: campaign_hz,
+                ..SimConfig::default()
+            },
+        );
+        let mut room = PlaySession::start([0.0, 0.5, 0.0]);
+        assert_eq!(room.config(), demo_player_config());
+        let mut player = PlayerDriver::new(
+            PlayerState::spawn([0.0; 3]),
+            demo_player_config(),
+            CollisionWorld::new(0.0),
+            movement_hz,
+        );
+        let elapsed = Duration::from_millis(100);
+        campaign.advance(elapsed);
+        room.frame(elapsed, MoveIntent::default());
+        player.advance(elapsed, MoveIntent::default());
+        assert_eq!(
+            (
+                campaign.spine().clock().as_u64(),
+                room.readout().tick,
+                player.executed_ticks_total()
+            ),
+            expected
+        );
+    }
 }
 
 #[test]

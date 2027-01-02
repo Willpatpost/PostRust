@@ -275,7 +275,8 @@ impl ProjectService {
     }
 
     /// Phase 1 (a): duplicates one held object — the structural
-    /// copy. The copy carries the source's WHOLE value (name kept
+    /// copy. The one player cannot be duplicated. Other copies
+    /// carry the source's WHOLE value (name kept
     /// verbatim per the owner's 2026-12-15 ruling, transforms,
     /// parent edge, references) on a fresh watermark-minted id,
     /// placed at the CALLER's spawn translation (the editor's
@@ -286,6 +287,11 @@ impl ProjectService {
     /// reopen).
     pub fn duplicate_object(&mut self, id: u64, translation: [f32; 3]) -> ServiceResult<u64> {
         self.ensure_writable()?;
+        if self.object_with(id).is_some_and(|object| {
+            object.play_geometry(self.document()) == crate::app::PlayGeometry::SkinnedMesh
+        }) {
+            return Err(crate::app::pusher::SINGLE_PLAYER.into());
+        }
         let mut successor = self.document.clone();
         let minted = successor.duplicate(id, translation).map_err(|error| {
             ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
@@ -1209,7 +1215,7 @@ impl ProjectService {
             .next_undo()
             .cloned()
             .or_else(|| self.history.next_tail());
-        let Some(op) = op else {
+        let Some(mut op) = op else {
             return Ok(HistoryOutcome {
                 object: None,
                 applied: false,
@@ -1219,7 +1225,7 @@ impl ProjectService {
                 durability: None,
             });
         };
-        let durability = self.apply_history_inverse(&op)?;
+        let durability = self.apply_history_inverse(&mut op)?;
         // The N2 advancement law: confirmed acceptance or verified
         // no-op alone moves the history — anything else is a
         // durability outcome the caller must reconcile, never a
@@ -1228,16 +1234,13 @@ impl ProjectService {
             None | Some(AppendOutcome::Accepted { .. }) => {}
             Some(other) => return Err(ServiceError::Durability(other)),
         }
-        if self.ops.can_undo() {
-            let popped = self.ops.undo().expect("the peeked undo op is present");
-            debug_assert_eq!(popped, op);
+        let redo = if self.ops.can_undo() {
+            self.ops.undo().expect("the peeked undo op is present")
         } else {
-            let pair = self.history.take_tail();
-            debug_assert_eq!(pair, op);
-            self.ops.offer_redo(pair);
-        }
+            self.ops.offer_redo(self.history.take_tail())
+        };
         let object = op.object();
-        Ok(HistoryOutcome {
+        let outcome = HistoryOutcome {
             object: Some(object),
             applied: true,
             translation: match op {
@@ -1262,7 +1265,15 @@ impl ProjectService {
                 _ => None,
             },
             durability,
-        })
+        };
+        match (redo, op) {
+            (SceneOp::Create { object }, SceneOp::Create { object: removed }) => {
+                debug_assert_eq!(object.id, removed.id);
+                *object = removed;
+            }
+            (popped, original) => debug_assert_eq!(*popped, original),
+        }
+        Ok(outcome)
     }
 
     /// One journaled redo step — the forward transaction over the
@@ -1341,7 +1352,7 @@ impl ProjectService {
     /// the step is never reported applied on an outcome the journal
     /// did not confirm.
     #[cfg(feature = "presentation")]
-    fn apply_history_inverse(&mut self, op: &SceneOp) -> ServiceResult<Option<AppendOutcome>> {
+    fn apply_history_inverse(&mut self, op: &mut SceneOp) -> ServiceResult<Option<AppendOutcome>> {
         match op {
             SceneOp::Move { object, before, .. } => self
                 .apply_edit_inner(
@@ -1366,9 +1377,13 @@ impl ProjectService {
             } => self
                 .restore_reparent_outcome(*object, *parent_before, *local_before)
                 .map(Some),
-            SceneOp::Create { object } => self
-                .remove_object_inner(object.id)
-                .map(|(_, outcome)| Some(outcome)),
+            SceneOp::Create { object } => {
+                // Asset assignments persist without adding an undo step.
+                // Redo must reconstruct what undo actually removed.
+                let (removed, outcome) = self.remove_object_inner(object.id)?;
+                *object = removed;
+                Ok(Some(outcome))
+            }
             SceneOp::Remove { object } => self.restore_object_inner(object.clone()).map(Some),
         }
     }

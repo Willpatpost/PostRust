@@ -280,14 +280,21 @@ impl Connection {
         ))
     }
 
-    /// Set the busy timeout. `Duration::ZERO` disables the handler.
+    // SQLite takes a signed C int in whole milliseconds. Use the same
+    // truncation for preflight and for the native call.
+    pub(in crate::sqlite) fn timeout_millis(timeout: Duration) -> Result<c_int> {
+        timeout.as_millis().try_into().map_err(|_| {
+            error_from_sqlite_code(
+                ffi::SQLITE_RANGE,
+                Some("busy timeout exceeds the signed millisecond range".to_owned()),
+            )
+        })
+    }
+
+    /// Set the busy timeout. Sub-millisecond values disable the handler.
+    /// Out-of-range values leave the existing handler unchanged.
     pub fn busy_timeout(&self, timeout: Duration) -> Result<()> {
-        let ms: i32 = timeout
-            .as_secs()
-            .checked_mul(1000)
-            .and_then(|value| value.checked_add(u64::from(timeout.subsec_millis())))
-            .and_then(|value| value.try_into().ok())
-            .expect("too big");
+        let ms = Self::timeout_millis(timeout)?;
         // SAFETY: `self.db` is live.
         self.decode_result(ffi::busy_timeout(self.db, ms))
     }
@@ -509,7 +516,10 @@ impl<'conn> Transaction<'conn> {
         self.conn.execute_batch("ROLLBACK")
     }
 
-    /// Consume and run the configured drop behavior.
+    /// Consume and run the configured drop behavior. With
+    /// [`DropBehavior::Commit`], a successful rollback after a failed
+    /// commit also returns success. Use [`Self::commit`] to observe
+    /// commit failures in durable write paths.
     #[inline]
     pub fn finish(mut self) -> Result<()> {
         self.finish_()

@@ -37,8 +37,9 @@
 //! contract is STRUCTURAL here: [`PlaySession::start`] takes the
 //! authored crate's translation BY VALUE and derives its own
 //! [`CollisionWorld`] and [`DynamicsWorld`] from the reference
-//! room's layout tables. Project play also freezes non-mesh sibling
-//! boxes at their composed positions. The session holds no reference to the
+//! room's layout tables. Checked project play freezes static boxes and
+//! assigned art proxies at their composed positions. An assigned Pusher
+//! supplies the spawn and owns the decoded clip. The session holds no reference to the
 //! project, the edit machine, or any authored state, so no runtime
 //! change can reach the authored data (the hub battery proves it:
 //! the store's authored-scene revision bytes and the edit machine's
@@ -131,7 +132,7 @@ use engine_core::{
     player_box,
 };
 
-use crate::player_demo::{DEMO_TICK_HZ, demo_player_config};
+use crate::movement::{MOVEMENT_HZ, player_config};
 
 /// The room's three solid walls as colliders, from
 /// `assets/reference-room/layout.json`'s `static_boxes` (layout
@@ -186,7 +187,7 @@ const ROOM_BOUNDS_MAX: [f32; 3] = [4.0, 3.0, 4.0];
 /// the walking surface at the room's front half, facing −Z into the
 /// room (the layout's zero yaw/pitch — [`PlayerState::spawn`]'s own
 /// orientation).
-const PLAYER_SPAWN_FEET: [f32; 3] = [0.0, 0.0, 2.5];
+pub(super) const PLAYER_SPAWN_FEET: [f32; 3] = [0.0, 0.0, 2.5];
 
 /// A room goal resolved onto the quarter-metre lattice before a
 /// command opens any project. Never round a requested destination.
@@ -211,7 +212,7 @@ impl RoomGoal {
 /// push moves it at the player's pace and a release slides it
 /// μ·g ≈ 10 m/s² to rest. The layout's crate entry carries geometry
 /// only; the material is this seam's authored constant (the same
-/// class as `demo_player_config`'s authored physics).
+/// class as `player_config`'s authored physics).
 const CRATE_MASS: f32 = 30.0;
 const CRATE_RESTITUTION: f32 = 0.0;
 const CRATE_FRICTION: f32 = 0.4;
@@ -220,7 +221,7 @@ const CRATE_FRICTION: f32 = 0.4;
 /// values — the room's ONE gravity (the player and the crate fall
 /// at the same rate; the drift gate below pins the equality).
 fn room_dynamics_config() -> DynamicsConfig {
-    let player = demo_player_config();
+    let player = player_config();
     DynamicsConfig {
         gravity: player.gravity,
         terminal_fall: player.terminal_fall,
@@ -506,12 +507,52 @@ pub struct PlayReadout {
     pub player: PlayerState,
 }
 
+/// The two collision views before either simulation starts. Checked
+/// callers inspect the very world that will move into the player driver.
+pub(super) struct PlayRoom {
+    static_room: CollisionWorld,
+    world: CollisionWorld,
+    crate_translation: [f32; 3],
+}
+
+impl PlayRoom {
+    pub(super) fn new(crate_translation: [f32; 3], boxes: impl Iterator<Item = [f32; 3]>) -> Self {
+        let static_room = boxes.fold(room_static_world(), |room, pose| {
+            room.with_collider(authored_box(pose))
+        });
+        let mut world = static_room.clone();
+        world.set_moving_box(authored_box(crate_translation));
+        Self {
+            static_room,
+            world,
+            crate_translation,
+        }
+    }
+
+    #[cfg(feature = "sqlite")]
+    pub(super) fn player_world(&self) -> &CollisionWorld {
+        &self.world
+    }
+}
+
+/// Validated identities and world positions for drawing the playing
+/// room. The moving body's position always comes from dynamics.
+#[cfg(all(feature = "sqlite", feature = "presentation"))]
+pub(super) struct PlayProxies {
+    pub(super) moving: u64,
+    pub(super) boxes: Vec<(u64, [f32; 3])>,
+}
+
 /// The runtime instance: the player driver over the DERIVED room
 /// world, the DYNAMIC crate's dynamics world, the play phase and the
 /// pending step request. Created by [`PlaySession::start`]; dropped
 /// to stop (the authored room returns with its original state — the
 /// isolation is structural, see the module docs).
 pub struct PlaySession {
+    #[cfg(all(feature = "sqlite", feature = "presentation"))]
+    pub(super) proxies: Option<PlayProxies>,
+    #[cfg(feature = "sqlite")]
+    pub(super) pusher: Option<Box<super::pusher::Pusher>>,
     driver: PlayerDriver,
     /// The static room WITHOUT the crate — the dynamics world's
     /// query surface (walls, bounds, ground; the crate is a BODY,
@@ -552,16 +593,20 @@ impl PlaySession {
         crate_translation: [f32; 3],
         boxes: impl Iterator<Item = [f32; 3]>,
     ) -> Self {
-        let static_room = boxes.fold(room_static_world(), |room, pose| {
-            room.with_collider(authored_box(pose))
-        });
-        let mut world = static_room.clone();
-        world.set_moving_box(authored_box(crate_translation));
-        let driver = PlayerDriver::new(
-            PlayerState::spawn(PLAYER_SPAWN_FEET),
-            demo_player_config(),
+        Self::from_room(PlayRoom::new(crate_translation, boxes), PLAYER_SPAWN_FEET)
+    }
+
+    pub(super) fn from_room(room: PlayRoom, spawn: [f32; 3]) -> Self {
+        let PlayRoom {
+            static_room,
             world,
-            DEMO_TICK_HZ,
+            crate_translation,
+        } = room;
+        let driver = PlayerDriver::new(
+            PlayerState::spawn(spawn),
+            player_config(),
+            world,
+            MOVEMENT_HZ,
         );
         let mut dynamics = DynamicsWorld::new(room_dynamics_config());
         let admitted = dynamics.add_body(&crate_body_spec(crate_translation));
@@ -570,6 +615,10 @@ impl PlaySession {
             "the authored crate's spawn form always admits (the layout's own bounds)"
         );
         PlaySession {
+            #[cfg(feature = "sqlite")]
+            pusher: None,
+            #[cfg(all(feature = "sqlite", feature = "presentation"))]
+            proxies: None,
             driver,
             static_room,
             dynamics,
@@ -601,7 +650,9 @@ impl PlaySession {
         config: &engine_core::PlayerConfig,
         state: &PlayerState,
         intent: &MoveIntent,
-    ) -> StaticCollider {
+        publish: impl FnOnce(StaticCollider),
+        #[cfg(feature = "sqlite")] actor: Option<&mut super::pusher::Pusher>,
+    ) {
         let (min, max) = player_box(state.position, config);
         let walking = walking_velocity(intent, state.yaw, config);
         let pusher = KinematicPusher {
@@ -609,21 +660,31 @@ impl PlaySession {
             max,
             velocity: [walking[0], state.velocity[1], walking[2]],
         };
-        dynamics.step(static_room, &[pusher], 1.0 / (DEMO_TICK_HZ as f32));
+        dynamics.step(static_room, &[pusher], 1.0 / (MOVEMENT_HZ as f32));
         let (min, max) = session_crate(dynamics).bounds();
-        StaticCollider { min, max }
+        // Publish feedback before observing this tick's contacts. Even
+        // inside catch-up the next movement sees the new box immediately.
+        publish(StaticCollider { min, max });
+        #[cfg(feature = "sqlite")]
+        if let Some(actor) = actor {
+            actor.observe(dynamics);
+        }
     }
 
     fn scripted_tick(&mut self, intent: MoveIntent) {
         self.driver.run_headless(1, |_| intent);
-        let mirror = Self::compose_after_player_tick(
+        let config = *self.driver.config();
+        let state = *self.driver.state();
+        Self::compose_after_player_tick(
             &mut self.dynamics,
             &self.static_room,
-            self.driver.config(),
-            self.driver.state(),
+            &config,
+            &state,
             &intent,
+            |mirror| self.driver.set_moving_box(mirror),
+            #[cfg(feature = "sqlite")]
+            self.pusher.as_deref_mut(),
         );
-        self.driver.set_moving_box(mirror);
     }
 
     /// The collision world used by movement, camera and gameplay rays.
@@ -639,6 +700,8 @@ impl PlaySession {
     ) -> Result<Vec<[f32; 2]>, engine_core::navigation::RouteError> {
         let start = RoomGoal::at(PLAYER_SPAWN_FEET[0], PLAYER_SPAWN_FEET[2])
             .expect("the room spawn is on the walking lattice");
+        #[cfg(feature = "sqlite")]
+        let start = self.pusher.as_ref().map_or(start, |actor| actor.start);
         let mut routes = engine_core::navigation::GroundRoutes::new([-4.0; 2], 0.25, [33; 2])?;
         routes
             .find(self.driver.world(), self.driver.config(), start.0, goal.0)
@@ -699,19 +762,26 @@ impl PlaySession {
         }
         let config = *self.driver.config();
         let PlaySession {
+            #[cfg(feature = "sqlite")]
+            pusher,
             driver,
             static_room,
             dynamics,
             ..
         } = self;
         let step = driver.advance_updating_world(elapsed, intent, budget, |state, world, _| {
-            world.set_moving_box(Self::compose_after_player_tick(
+            // Only held axes and sprint feed walking_velocity. PlayerDriver
+            // already consumed buffered look and jump into the tick state.
+            Self::compose_after_player_tick(
                 dynamics,
                 static_room,
                 &config,
                 state,
                 &intent,
-            ));
+                |mirror| world.set_moving_box(mirror),
+                #[cfg(feature = "sqlite")]
+                pusher.as_deref_mut(),
+            );
         });
         self.outcome_at_horizon(u64::from(step.executed_ticks))
     }
@@ -811,8 +881,7 @@ impl PlaySession {
         self.driver.state().camera_mode == CameraMode::ThirdPerson
     }
 
-    /// The player configuration (the proxy's dimensions — the
-    /// engine's own player machinery values, the demos' config).
+    /// The session's movement configuration also sizes the player proxy.
     pub fn config(&self) -> engine_core::PlayerConfig {
         *self.driver.config()
     }
@@ -823,11 +892,23 @@ impl PlaySession {
     /// instant — a coherent eye→camera boom over the derived room
     /// world.
     pub fn camera_pose(&self) -> engine_core::CameraPose {
-        camera_pose_obstructed(
-            &self.driver.presentation_state(),
-            self.driver.config(),
-            self.driver.world(),
-        )
+        let player = self.presented();
+        let config = self.driver.config();
+        let world = self.driver.world();
+        #[cfg(feature = "sqlite")]
+        if self.pusher.is_some() && self.third_person() {
+            // Look over the right shoulder so the player doesn't hide the
+            // crate. Constrain the complete boom, including the offset.
+            let mut pose = engine_core::camera_pose(&player, config);
+            let forward = engine_core::player::look_direction(pose.yaw, 0.);
+            pose.position[0] -= 1.95 * forward[2];
+            pose.position[2] += 1.95 * forward[0];
+            pose.position[1] += 0.65;
+            pose.yaw += 0.35;
+            pose.pitch = (pose.pitch - 0.46).max(-std::f32::consts::FRAC_PI_2);
+            return engine_core::player::constrain_camera_pose(pose, &player, config, world);
+        }
+        camera_pose_obstructed(&player, config, world)
     }
 
     /// The scripted input surface (the m4c replay fixture's drive):
@@ -870,6 +951,11 @@ impl PlaySession {
     /// validation's comparison input.
     pub(crate) fn driver_continuation(&self) -> engine_core::DriverContinuation {
         self.driver.continuation()
+    }
+
+    #[cfg(all(test, feature = "presentation", feature = "sqlite"))]
+    pub(super) fn refused_steps(&self) -> (u64, u64) {
+        (self.driver.refused_steps(), self.dynamics.refused_steps())
     }
 
     /// The dynamic crate's box (min, max) — the world mirror's source
@@ -1011,15 +1097,14 @@ impl PlaySession {
         let dynamics = DynamicsWorld::decode(&mut dynamics_decoder, room_dynamics_config())?;
         let body = admitted_restored_state(&dynamics)?;
         let world = player_world_with_crate(&static_room, body);
-        let driver = PlayerDriver::restore_replay_checkpoint(
-            decoder,
-            demo_player_config(),
-            tick_hz,
-            8,
-            world,
-        )
-        .map_err(RestoreDynamicsError::Decode)?;
+        let driver =
+            PlayerDriver::restore_replay_checkpoint(decoder, player_config(), tick_hz, 8, world)
+                .map_err(RestoreDynamicsError::Decode)?;
         Ok(PlaySession {
+            #[cfg(feature = "sqlite")]
+            pusher: None,
+            #[cfg(all(feature = "sqlite", feature = "presentation"))]
+            proxies: None,
             driver,
             static_room,
             dynamics,
@@ -1061,7 +1146,7 @@ pub(crate) fn expected_scripted_continuation(
     for tick in 0..ticks {
         let intent = intent_at(tick)?;
         let (tick_yaw, tick_pitch) =
-            engine_core::scripted_look_state(yaw, pitch, &demo_player_config(), 1, |_| intent);
+            engine_core::scripted_look_state(yaw, pitch, &player_config(), 1, |_| intent);
         yaw = tick_yaw;
         pitch = tick_pitch;
     }
@@ -1516,13 +1601,88 @@ mod tests {
         session.pause();
         assert_eq!(session.step(forward()), StepGesture::Advanced);
         let after = session.readout().player.position;
-        let expected = config.walk_speed / (DEMO_TICK_HZ as f32);
+        let expected = config.walk_speed / (MOVEMENT_HZ as f32);
         assert!(
             (before[2] - after[2] - expected).abs() < 1e-4,
             "one stepped tick walks exactly one tick's distance ({} vs \
              {})",
             before[2] - after[2],
             expected
+        );
+    }
+
+    /// A zero-tick frame queues edges. Its held direction expires,
+    /// and the next frame's look contributes only to the first tick.
+    fn buffered_input_matches_tick_replay() {
+        let start = || {
+            let mut play = PlaySession::start([0.; 3]);
+            play.run_scripted(10, |_| MoveIntent::default());
+            assert!(play.readout().player.on_ground);
+            play
+        };
+        let mut live = start();
+        let queued = MoveIntent {
+            look: (0.125, -0.0625),
+            jump_pressed: true,
+            strafe: 1,
+            ..Default::default()
+        };
+        let frame = MoveIntent {
+            look: (0.0625, 0.03125),
+            ..forward()
+        };
+        assert_eq!(
+            live.frame(Duration::ZERO, queued),
+            FrameOutcome::Advanced { ticks: 0 }
+        );
+        assert_eq!(
+            live.frame(frame_ns(3 * TICK_PERIOD_NS), frame),
+            FrameOutcome::Advanced { ticks: 3 }
+        );
+        let mut replay = start();
+        let mut single = start();
+        for (index, intent) in [
+            MoveIntent {
+                look: (0.1875, -0.03125),
+                jump_pressed: true,
+                ..forward()
+            },
+            forward(),
+            forward(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(replay.run_scripted(1, |_| intent), 1);
+            single.frame(frame_ns(TICK_PERIOD_NS), intent);
+            assert_eq!(single.readout(), replay.readout(), "tick {}", index + 11);
+            assert_eq!(
+                single.dynamics_state(),
+                replay.dynamics_state(),
+                "tick {}",
+                index + 11
+            );
+            assert_eq!(
+                single.collision_world().colliders(),
+                replay.collision_world().colliders()
+            );
+        }
+        assert_eq!(live.readout(), replay.readout());
+        assert_eq!(live.fingerprint_hex(), replay.fingerprint_hex());
+        assert_eq!(live.dynamics_state(), replay.dynamics_state());
+        assert_eq!(
+            live.collision_world().colliders(),
+            replay.collision_world().colliders()
+        );
+
+        let mut raw = start();
+        raw.run_scripted(3, |_| frame);
+        // Yaw aliases here (0.1875 on both paths). Pitch distinguishes
+        // replaying the frame three times from consuming the buffered look once.
+        assert_ne!(raw.readout().player.pitch, live.readout().player.pitch);
+        assert_ne!(
+            raw.readout().player.position[1],
+            live.readout().player.position[1]
         );
     }
 
@@ -1533,6 +1693,7 @@ mod tests {
     /// pillar, at the play mode's own surface).
     #[test]
     fn the_scripted_surface_replays_the_same_input_identically() {
+        buffered_input_matches_tick_replay();
         let run = || {
             let mut session = PlaySession::start([1.25, 0.0, -1.5]);
             session.pause();
@@ -1605,7 +1766,7 @@ mod tests {
     #[test]
     fn the_room_dynamics_config_matches_the_player_configuration() {
         let session = PlaySession::start([0.0, 0.0, 0.0]);
-        let player = demo_player_config();
+        let player = player_config();
         let dynamics = session.dynamics().config();
         assert_eq!(dynamics.gravity, player.gravity);
         assert_eq!(dynamics.terminal_fall, player.terminal_fall);
@@ -1830,7 +1991,7 @@ mod tests {
             session.frame(frame_ns(TICK_PERIOD_NS), MoveIntent::default());
             let after = session.crate_translation()[2];
             let v_post = session.dynamics().bodies()[0].velocity()[2];
-            let expected = before + v_post * (1.0 / DEMO_TICK_HZ as f32);
+            let expected = before + v_post * (1.0 / MOVEMENT_HZ as f32);
             assert!(
                 (after - expected).abs() < 1e-6,
                 "step {step}: the slide is exactly the post-solve \

@@ -1998,3 +1998,61 @@ fn store_admission_refuses_invalid_indices_normals_and_oversized_sources() {
         Ok(_) => panic!("an oversized source produced store output"),
     }
 }
+
+#[test]
+fn imported_pusher_preserves_the_authored_palette_and_refuses_outside_the_rig() {
+    use crate::admitted_skin::{decode_skin_source, encode_skin_source, pusher_skin_asset};
+    const SAMPLE: &[u8] = include_bytes!("../../../../../sample/pusher.glb");
+    assert!(import(SAMPLE).is_err());
+    let skin = import_pusher(SAMPLE).unwrap();
+    let bytes = encode_skin_source(&skin);
+    let reopened = decode_skin_source(&bytes).unwrap();
+    assert_eq!(bytes, encode_skin_source(&reopened));
+    assert_eq!(skin.pose_block_digest(60), reopened.pose_block_digest(60));
+    assert_eq!(skin.clip().keyframes().len(), 4);
+    let reference = pusher_skin_asset();
+    for (key, expected) in skin
+        .clip()
+        .keyframes()
+        .iter()
+        .zip(reference.clip().keyframes())
+    {
+        assert_eq!(key.time, expected.time);
+        for (joint, fixture) in key.pose.iter().zip(&expected.pose) {
+            assert_eq!(joint.delta_turns, fixture.delta_turns);
+            for (a, b) in joint.delta_pos.iter().zip(fixture.delta_pos) {
+                assert!((a - b).abs() < 1e-6);
+            }
+        }
+    }
+    let Container::Glb {
+        json,
+        bin: Some(bin),
+    } = split_container(SAMPLE).unwrap()
+    else {
+        panic!()
+    };
+    for (from, to) in [
+        ("LINEAR", "CUBICSPLINE"),
+        ("\"node\":1,", "\"node\":99,"),
+        ("\"skin\":0", "\"skin\":1"),
+        ("\"JOINTS_0\":3", "\"JOINTS_0\":4"),
+        ("\"count\":396", "\"count\":1844674407370955161"),
+        ("\"byteOffset\":0", "\"byteOffset\":999996"),
+        ("\"joints\":[0,1", "\"joints\":[0,0"),
+        ("\"nodes\":[0,11]", "\"nodes\":[0,0]"),
+    ] {
+        assert!(json.contains(from));
+        assert!(
+            import_pusher(&glb(&json.replacen(from, to, 1), bin)).is_err(),
+            "{from}"
+        );
+    }
+    let mut corrupt = bin.to_vec();
+    corrupt[0] ^= 1;
+    assert!(import_pusher(&glb(json, &corrupt)).is_err());
+    let mut corrupt = bin.to_vec();
+    let end = corrupt.len();
+    corrupt[end - 4..].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(import_pusher(&glb(json, &corrupt)).is_err());
+}

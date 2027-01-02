@@ -12286,3 +12286,444 @@ build the Night Market sources from #361 (tree
 (9 of 11 views, measured by comparing PPM bytes with Python).
 The cause of the MoltenVK divergence remains open. The existing exact
 CI comparison is unchanged.
+
+## Pusher room contract
+
+2026-12-29, branch `mvp/pusher-integration`. The owner authorized the first
+interaction, M1 checks, a branch push and a PR. See the
+[reproduction and evidence](../MVP-PUSHER-INTEGRATION.md#9-play-the-pusher-room)
+for the measured tree and exit statuses.
+
+- **Import and rendering.** The resident NPC draw has one vertex stream.
+  Accepting arbitrary geometry here would display a different mesh. Validate
+  that stream and the eleven-joint bind rig before admitting the file's own
+  clip. A general skin renderer remains a separate decision. The static
+  importer still refuses skins.
+- **Collision and compatibility.** Inferring collision from a mesh would
+  change existing visual-only placements. A required new field would also
+  change old scene bytes. The author opts in per instance through asset
+  kind 3. The `postrust/play-collider/1` payload selects a bottom-centred unit
+  box (0) or the existing player controller (1). The scene and backup use
+  the same discriminant table. Older readers reject the new kind. This is
+  a reason to try it on a new project. No migration runs on old rooms.
+- **Replay.** Keep the existing reference-room checkpoint reader intact.
+  Bind a separate fixed-input report to the saved scene hash, including
+  asset identities, and the selected crate ID. Include the palette digest
+  and impact count at each tick so a visual or cue divergence is observable
+  even with unchanged player motion. Hardware audio stays outside simulation.
+  This does not serialize arbitrary live inputs or mid-contact actor state.
+- **Device evidence.** Cocoa needs the process main thread here. The example
+  calls the same checks as the ignored tests. Request a real shadow pass
+  and expose the actor to the light so zero coverage cannot pass.
+  **OWNER-RATIFICATION** is required for a change in the acceptance contract.
+  Keep the strict Pusher depth assertion and its failing result visible.
+  Investigate the depth discrepancies before making renderer scaling claims.
+
+## Pusher editing and shadow depth
+
+2026-12-31 UTC on `mvp/pusher-integration`. [Reproduction and results](../MVP-PUSHER-INTEGRATION.md#editor-and-shadow-verification)
+include the original failure and the unchanged threshold.
+
+- **History.** Making asset assignments separate undo steps would change the
+  journal's interpretation of old revisions. Keep the existing step boundaries.
+  When undo removes a created object, replace its redo snapshot with the object
+  actually removed. Advance only after confirmed acceptance, including when
+  serving a recovered creation. A new attachment clears redo. A refused edit,
+  an identical reimport and a store repair leave that branch intact.
+- **Artwork.** A stored mesh can supply many placements. Charge each object's
+  direct and inherited union once per static identity, including on duplicate.
+  An exact reimport already placed on that target can restore a missing file
+  without adding a direct reference. Verify the expected collider identity
+  before publishing its bytes. Preserve the store's refusal to overwrite
+  corruption. Preview static art independently of skin validation. Keep the
+  single-mesh rule for assigning and using collision.
+- **Depth.** Rasterization can round projected XY while interpolating Z from
+  the original vertices. In an orthographic cascade that changes the plane
+  sampled at texel centers. Use a fixed 1/256-texel XY grid for lit geometry
+  and skinned proxies. Project the offset along the plane using the light
+  matrix's orthogonal rows and the transformed normal. A constant depth bias
+  could move opposite slopes in the wrong direction. A wider test tolerance
+  would change the acceptance contract.
+- The plane correction is exact in real arithmetic for face normals. Smooth
+  vertex normals can differ from the face normal. Bound the Z adjustment to
+  0.00001 and fall back for grazing angles, distant vertices and invalid
+  corrected depths. Dynamic world vertices supply color in the normal slot,
+  so a position-only entry preserves their original projection. The grid is
+  an explicit rendering choice. Other hardware can quantize again. This
+  measurement covers the M1 and makes no cross-device pixel identity claim.
+
+At `839775ce` the two shader source changes account for two SPIR-V digests.
+The shared plane helper adds one file and the world entry adds one entry
+point. The module count, emitter, fixtures and acceptance thresholds stay fixed.
+
+## Pusher review corrections
+
+[Local candidate and measurements](../MVP-PUSHER-INTEGRATION.md#local-review-candidate)
+for the review of `5ceaf01b`. The earlier M1 recovery is owner-reported; the
+current candidate has separately regenerated local evidence. Independent
+physical acceptance and merge remain on hold. Tested source tree:
+`b23fb836b15185142da27997b6c9d105c7359ece`.
+
+- **Restoration.** Validating only import or duplication misses the room
+  that exists when undo or redo restores an object. Check the complete
+  successor before appending any reference change. Count one placement per
+  object with direct or inherited skin references, including both on the same
+  object. Unused definitions do not count. Keep transform-only saves and
+  project opening independent of this check, including for a seeded legacy
+  conflict. The history entry remains available when a conflict refuses.
+  Default and SQLite-only tests exercise the feature-independent rule.
+- **Redo.** Compare attachment rows held by both revisions rather than
+  inferring intent from collection lengths. An accepted edit to an existing
+  object's direct references or instance binding, or an existing definition's
+  references, clears redo. Combined attachment/removal successors remain
+  visible, while creations, removals, restorations and same-count structural
+  replacements keep their own structural history. New and reused sign
+  bindings are covered. Refused and uncertain appends preserve the known-good
+  document and redo branch; only acceptance invalidates it.
+- **Shadows.** Use the same projection for all three normal-bearing casters.
+  Rotation and uniform scale transform the vehicle normal. The shared shader
+  admits bounded clip coordinates, nondegenerate orthogonal rows and a
+  usable normal before integer conversion or division. Otherwise it returns
+  the original projection. The position-only world path remains the exact
+  `light.light_view_proj * vec4(pos, 1.0)` direct projection. The three digest
+  changes follow the shared guard and instanced entry change.
+- **Oracle and device coverage.** The typed-IR oracle evaluates the actual
+  `steps`, `scaled`, `shift`, `snapped`, `delta`, `dz`, `depth` and returned
+  `vec4` initializers. An off-grid known answer requires nonzero delta and
+  `dz`, checks integer conversion and uniform-scale invariance, and exercises
+  inner fallback and nonfinite/degenerate inputs. A separate populated-device
+  regime compares noncardinal, non-unit-scale vehicles with the CPU raycaster
+  without changing the pinned rest/walk regimes or their `1e-5` tolerance.
+- **Evidence.** In the sealed local package, the logging-only `5ceaf01b` tree
+  `08bc53384e49d62dd8a530643dac3a3f4872bb55` and candidate produced
+  bit-identical rows for all 152 Pusher depth comparisons. The packaged
+  standalone checker recomputed maximum error `2.384185791015625e-07` and
+  rejected a flipped-bit control. These claims require the packaged raw logs,
+  checker and cited Git objects; the commit alone and hosted CI do not
+  independently reproduce them. This is regenerated local evidence, not owner
+  acceptance. Same-device backup is not independent failure-domain protection.
+  Code head `c97f7efe0d0a1d71dd671d7aef63b3d7a80786e6` passed hosted run
+  `52901704234` with 28/28 checks; later exact-head results are tracked by
+  PR #363. Listening review and physical sign-off remain open.
+
+## PERSIST-RACE creation gate and manual recovery
+
+The owner authorized the bootstrap repair, subsequent review corrections
+and branch push for CI. Independent physical acceptance at `3e-7` and
+merge remain separate holds.
+
+### Creation ownership and recovery
+
+Reading sidecar existence before acquiring the lock let another creator
+observe the new sidecar, win the lock and mistake an absent data file for
+lost history. Moving the read after locking would count the caller's own
+new sidecar as prior life. Automatic stale-gate deletion raced live owners
+and could bypass the acquisition deadline. Keep manual recovery.
+
+1. Acquire the atomic `.creating` directory before the prior-life snapshot.
+   The pre-sidecar seam parks here. The owner creates and locks the sidecar
+   **while the gate is held**. Competing creators wait outside the gate.
+2. Release the gate after taking the sidecar and before any data-file
+   work. A removal failure cannot obscure a durable journal success.
+   The sidecar serializes initialization, and the existing parent sync
+   sequence stays intact. The post-create seam parks with an empty data
+   file and the sidecar locked.
+3. Bound creation uses one two-second wait budget across gate and sidecar.
+   Earlier code restarted the budget at the second lock. Ordinary opens
+   and the public residue check have their own lock acquisitions. The
+   budget limits waiting for contention, not filesystem I/O or the entire
+   bootstrap call.
+4. A stale gate returns `Busy` naming the gate. Only after confirming all
+   creators are quiescent may the owner explicitly remove the stale gate
+   and retry ordinary adoption or refusal. Preserve the journal and
+   sidecar. Never automatically delete a gate or repair ambiguous bytes.
+
+### Public bootstrap and the error contract
+
+At `55b05b2c`, the public crossing read existing pre-binding residue before
+the serialized creation operation. A live creator could be misreported as
+`journal-root/residue-empty`. The crossing now locks the existing root's
+sidecar before classifying bytes. A timeout reports `JournalError::Busy`.
+If the campaign head advanced during that wait, return
+`MediumError::Contention` so a retry reads current authority. The check
+drops the guard before normal creation, which independently verifies
+authority and locks the journal. Taking this lock for a missing data file
+would itself manufacture prior-life evidence. An existing file can acquire
+a sidecar during inspection. Genuine empty, torn, mismatched and populated
+residue still refuses, with the data bytes preserved. A founding-only
+chain without journal evidence still cannot create a new root.
+
+For a combined failure, the test holds the sidecar, makes the gate
+nonempty and releases the parked creator. Lock acquisition times out
+before gate cleanup fails. Returning only `Busy` would lose the cleanup
+error. Treating every `WouldBlock` as contention misclassifies ordinary
+I/O. The public helper added in `55b05b2c` was unnecessary for the two
+changed callers. Publication and recovery only acquire ordinary locks,
+so both again match `Busy` directly.
+
+Keep the outer `JournalError::Io`, operation, primary I/O kind and both
+messages. Its private payload owns both errors and exposes the actual
+primary `JournalError` through the standard error chain. The tests check
+that primary variant and path, including the real dual failure, ordinary
+I/O and synthetic `WouldBlock` controls. No new public method, enum
+variant, dependency or on-disk format is needed.
+
+### Reproduction evidence
+
+The historical reports of three red/green pairs (exits 101 and 0)
+have local logs but no individual source-tree IDs. Those historical
+runs are not independently reproducible from this commit. The earlier
+sealed stress results predate the public bootstrap correction.
+
+For the new regression, use the [resource setup](../MVP-PUSHER-INTEGRATION.md#resource-limits).
+The external review bundle includes the test-only patch against
+`55b05b2ce210f68645338f704b3e2cd0a3cb7c49`, command records and raw logs.
+The following focused invocation exited 101 with `residue-empty` on
+test-only tree `a35e95a06ca6852bbf8cbc17eb73a6f60f7b95dc` and 0 on
+initial correction tree `1e10178430845d0322679f25b6714b67b3e95b1b`.
+
+```bash
+pusher_run cargo test --locked -p engine-slice --no-default-features \
+  --features sqlite,crash-test-seams,test-support --test v2w_f4_bound_lifecycle \
+  the_mid_creation_gap_never_surfaces_as_corruption_to_a_competitor -- --exact --nocapture
+```
+
+Final Rust tree `162387aee21ec2302c17e0469d909e616a1f4684` also exercises a
+writer publishing during the wait. Local macOS arm64 runs used two Cargo
+jobs, disabled incremental compilation and a dedicated home target.
+
+| Command | Exit | Observation |
+| --- | --- | --- |
+| `cargo fmt --all -- --check` | 0 | Formatting passed |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | 0 | Strict workspace check passed |
+| `cargo clippy --locked -p engine-slice --features crash-test-seams,test-support --test v2w_f4_bound_lifecycle -- -D warnings` | 0 | Test seam check passed |
+| `cargo test --locked -p engine-slice --no-default-features --features sqlite,crash-test-seams,test-support --test v2w_f4_bound_lifecycle -- --test-threads=2 --nocapture` | 0 | 20 passed |
+| `bash probe.sh` from the evidence bundle with the headless test libraries | 0 | Both parked creator cases returned Busy, retries succeeded |
+| `bash deadline.sh libengine_persist-208f39f1011dc769.rlib` from the same bundle | 0 | 1.2 s gate hold followed by sidecar contention returned Busy after 2.002 s |
+| `cargo test --locked -p engine-persist --lib -- --test-threads=2` | 0 | 740 passed, 0 ignored |
+| `cargo test --locked -p engine-slice --lib -- --test-threads=2` | 0 | 840 passed, 3 ignored |
+| `cargo test --locked -p engine-slice --features crash-test-seams,test-support --test v2w_f4_bound_lifecycle -- --test-threads=2` | 0 | 20 passed, 0 ignored |
+
+## M1 SQLite configuration and transaction outcomes
+
+The approved [architecture plan](../PostRust-architecture-and-product-plan.md#trust)
+keeps the provider's explicit commit and reconciliation rules. The alternative
+of changing the public compatibility layer's `finish` result would break its
+pinned cleanup semantics. With commit-on-drop a failed commit followed by a
+successful rollback reports successful cleanup. The provider must call
+`commit` to observe the outcome. Strict Clippy disallows `finish` and
+`set_drop_behavior` in engine-persist outside the compatibility regression.
+The regression uses a real deferred foreign key, reopens the database and
+checks the valid case as well. No public type or journal format changes.
+
+Reject invalid busy timeouts before opening the file. Clamping to a shorter
+wait would silently alter the requested contention policy. Whole milliseconds
+up to the signed SQLite maximum retain their previous truncation. The WAL
+transition measures elapsed time from the first busy result and subtracts it
+from the budget without adding an arbitrary duration to an Instant.
+
+The provider owns each connection and closes it on initialization failure
+or drop. Statements borrow a live connection and finalize on drop. A backup
+borrows both connections and finishes its native handle before either closes.
+The thread-safety check precedes open. The Send exception permits moving an
+owned connection, with no shared concurrent use of a NOMUTEX handle.
+The vendored build enables the native SQLite load-extension option. The
+provider exposes no loader and does not enable the separate SQL function
+flag. A provider query must return an authorization error. Retain the current
+C build flags pending compatibility evidence for any change.
+
+On macOS, starting from M0 `cd0d2847`, the test-only tree
+`a5ae43a1334399afb6a964926a3b15f25b7e563e` reproduced the overflow panic
+with `cargo test --locked -p engine-persist --lib sqlite::tests::busy_timeout_is_checked_before_creation_and_preserves_millisecond_truncation -- --exact`
+(exit 101). On tree `64ebdba45c976cf5ea93a78ad63d8070ba017943`,
+`cargo test --locked -p engine-persist --lib sqlite::tests::` exited 0
+(9 passed) and `cargo test --locked -p engine-persist --features engine-persist/composite-test-fixture`
+exited 0 (935 passed, 0 ignored, 14 summaries). These intermediate trees
+belong to the local evidence package. The new three tests are SQLite-only
+on every OS. Preserve result lines and ignored counts. The other platforms
+must verify the same delta in CI.
+
+## M1 filtered quad packing
+
+The diagnostic [baseline](https://github.com/Willpatpost/PostRust/commit/8a7d5f3d4ac0bfd98fa56f3747051a83e3d19c19)
+passed [28/28 hosted jobs](https://github.com/Willpatpost/PostRust/actions/runs/53066199392).
+The separate Apple comparison in the [graphics record](../MVP-PUSHER-INTEGRATION.md#architecture-milestone-m1-graphics-comparison)
+remained open. A new device regression in the existing Night Market
+`--check` route isolates one tapered panel. It uses the same six ordered
+vertices, paving texture, camera, light and extent on both sides. Only
+one material and two triangles reach each fresh renderer. Reflection,
+group culling, shadows and post-processing are off. The second triangle
+has a different UV gradient. Run on the main thread for SDL on macOS.
+
+The four-vertex encoding of ABC, ACD shares the whole diagonal. The
+tapered panel changes color on this configuration even though expansion
+reproduces every vertex bit. Keep C separate for trilinear draws. Both
+triangles still share A. This change preserves the input order and all
+attributes, sampling policy, mip chain and shader. Nearest draws retain
+the four-vertex encoding. The counting and writing passes use the same
+per-material rule, including when the fifth vertex requires 32-bit
+indices. Continue declining a net increase in upload bytes. Arbitrary
+already-indexed imports are outside this conversion.
+
+The cost is 32 additional vertex bytes per filtered pair versus the old
+packing, plus a wider index stream if the vertex count crosses 65,536.
+A single filtered panel uses 160 vertex bytes and 12 index bytes versus
+192 flat bytes. Expanding to the entire flat mesh discards the savings.
+Disabling filtering changes the intended appearance. Relaxing the pixel
+check hides the defect. The observed dependence on index sharing does
+not establish a particular internal Metal or driver implementation.
+
+On Apple M1 using the [M1 setup](../MVP-PUSHER-INTEGRATION.md#m1-checks),
+build with `cargo build --locked -p engine-slice --features test-support --example night_market`
+(exit 0 for both trees below). Copy the executable beside the Vulkan
+libraries and run `"$d/night_market" --check "$d/new-directory"` with a
+fresh destination each time. The local review archive contains the
+source patches against `8a7d5f3d` and the raw command logs.
+
+| Intermediate tree | Device exit | Panel result |
+| --- | --- | --- |
+| `6ba8e14b9566f3f6cca94df5fcb0737663903845` | 101 | 73 differing bytes |
+| `f2cbfae91b80d4ca9a5819143e68f77b017222bf` | 0 | Exact match |
+
+## M1 restore directory ownership
+
+An existing empty assets directory belongs to the caller. Accept a real
+directory, reject a symlink or Windows reparse point at that entry, and
+record whether this attempt created the directory. Rejecting all existing
+directories would also reject an ordinary recreated project. Following
+links could publish into a different project.
+
+Reserve each final asset name by exclusive creation before copying the
+first payload. Keep the placeholder until the verified staged rename.
+Holding every descriptor open would tie admission to the process file
+limit. The restore still requires an offline destination whose paths
+remain stable throughout the operation. This check cannot protect against
+a concurrent replacement of an ancestor.
+
+A claim, copy or sync failure releases only successful claims, then
+removes the assets directory only if this attempt created it. Always sync
+the assets directory after publishing its entries, including when it
+predates the restore. Flush the database and journal parents separately.
+A cleanup failure must report the affected path alongside the original
+failure. Cleanup after a refusal has no crash durability guarantee.
+
+### M1 backup isolation
+
+Verify the chain, installed binding, journal and retained inventory on the
+same disposable database and journal used for recovery. Opening SQLite in
+the archive can consult adjacent WAL state that restore never carries.
+Rejecting every archive with sidecars would also reject otherwise usable
+copies with unrelated files. Ignore adjacent SQLite files and verify only
+the captured pair. This moves the scratch copy ahead of database audit,
+so an invalid database can consume temporary disk space before rejection.
+The manifest size and recorded journal length are checked before copying.
+
+Require regular files for the manifest, database, journal and listed
+payloads. Refuse a redirected assets directory, symlinked entries and
+Windows reparse points. Keep the chosen backup root and its contents
+stable throughout verification and restore. Checking directory entries
+cannot prevent concurrent path replacement. Existing manifest versions
+and the separate verification and restore rules for historical pair-only
+sets remain unchanged.
+
+## M2 movement policy
+
+Use a private slice module for the 60 Hz movement step, player tuning
+and look scale. Keeping the defaults in a demo would let a demo change
+alter saved Play and replay. Putting them in core would make one game's
+tuning an engine default. The slice already selects both movement and
+campaign policy and can build the movement module without SDL.
+
+Keep snapshot mapping in the presentation-only controls module and
+re-export the established names through `player_demo`. The hub maps
+its canonical keys directly. Demo startup remapping remains opt-in at
+its callers. Street and gatehouse each set their own step height. The
+10 Hz default campaign clock remains independently configurable.
+
+## M2 presentation lifetime
+
+The private, presentation-only owner in `engine-slice/src/presentation.rs`
+creates the shell, runs mode-specific preparation, then opens the renderer
+on that window. Its fields release the renderer first, then prepared
+resources and finally the shell. This preserves the renderer's existing
+GPU teardown and keeps SDL alive while audio callbacks are released.
+The loop borrows each resource separately. Returning a tuple of owned
+resources would make destruction order depend on each caller.
+
+The first consumers are the desktop hub and the rendering demo. Each
+supplies its existing shell and renderer configs, startup behavior and
+renderer diagnostic. The hub omits demo geometry. The rendering demo
+requests capture before creating its renderer and includes the demo scene.
+Keep loop policy, persistence and evidence timing at their respective
+call sites. A presentation failure still requires a project close. If
+both fail, report the original failure first and the close failure on
+the following line. The same rule applies to the Pusher room check.
+
+The hub close/reopen case exercises the acquisition sequence with drop
+probes, checks both failure messages, and reopens the same project after
+a simulated device error. Native device behavior requires separate CI
+and hardware evidence.
+
+Graphical and headless campaign launches share collector startup, campaign
+open and the first recovery sample in `persist_demo/launch.rs`. The
+graphical caller still starts this sequence after renderer creation. Both
+callers supply metadata before the recovery sample. If opening the
+campaign fails there is no session to finalize the collector, so the
+launch path closes it immediately and appends any evidence failure to
+the campaign error. The empty-collection case covers a clean close and
+an injected flush refusal. Execution remains with CI.
+
+## M2 checked Play startup
+
+Resolve the selected ID before composing its position. Checked Play takes
+one source of local transforms for both admission and child-first world
+composition. The editor supplies working and pending edits, while saved
+queries supply durable values. Only the existing working-position API
+overrides the moving body's final world position. A failed composition
+cannot substitute a local position. Keep the child-first additions in
+their existing order because reusing a parent's pre-summed position
+would change floating-point association.
+
+Build both collision views in `PlayRoom` before starting a driver or
+allocating a dynamics body. Check bounds and spawn clearance against
+the player world, then move it into the session. Rebuilding a second
+world after validation could let admission and simulation disagree.
+Unchecked public derivations retain their existing behavior. The invalid
+pose battery also targets a missing selection, an out-of-bounds moving
+box and a selected child whose composed position overflows.
+
+Presentation builds retain the vector of static object IDs and composed
+positions already used for admission, plus the selected ID. It lives
+until the checked session drops. This trades residency proportional to
+the static proxies for a viewport that draws the admitted room even if
+the editor later changes. Dynamics supplies the current moving pose.
+Headless builds drop the vector after validation. Legacy sessions and
+checkpoint restores lack authored IDs and keep their fallback behavior.
+The visual mesh case now distinguishes a frozen session from a fresh
+start after an edit. The existing warmed viewport battery compares
+vertices and counts allocations.
+
+`SceneObject::play_assets` reads instance and definition references
+together. It keeps geometry, mesh ambiguity and collider provenance
+separate so the first refusal still follows the original order. Checked
+startup resolves the role and validates the local transform before
+checking the instance collider and its artwork. Assignment also rejects
+an inherited collider. The mesh-role case copies a real assignment into
+a definition and checks both refusals, unchanged bytes and recovery by
+detaching that definition.
+
+## M2 paired Play tick
+
+After each player tick, step crate dynamics, publish the moving box to
+the player world and observe contacts for impacts and animation. Both
+live catch-up and scripted advancement now perform those operations
+in that order. The scripted path previously observed contacts before
+publishing the mirror. Observation reads only the completed dynamics
+tick. Poses are sampled from the resulting state on demand.
+
+Keep edge accumulation inside `PlayerDriver`. The live callback can use
+held movement and sprint because the tick state already carries the
+result of look and jump. A replay recorder would need the consumed
+tick input. The scripted replay battery includes a zero-tick frame
+followed by three ticks, a fixed consumed-input oracle and a negative
+control replaying just the raw frame. There is no new observer API.

@@ -14,8 +14,9 @@ on:
       - "rust-toolchain.toml"
       - ".github/workflows/engine-ci.yml"
       - "scripts/**"
-      # The sample and heavy editor batteries read this mesh fixture.
+      # The sample and editor tests read these mesh fixtures.
       - "sample/crate-mesh.glb"
+      - "sample/pusher.glb"
       - "examples/night-counter/build.py"
       - "examples/night-counter/counter.glb"
       - "examples/night-counter/record_booth/**"
@@ -32,6 +33,7 @@ on:
       - ".github/workflows/engine-ci.yml"
       - "scripts/**"
       - "sample/crate-mesh.glb"
+      - "sample/pusher.glb"
       - "examples/night-counter/build.py"
       - "examples/night-counter/counter.glb"
       - "examples/night-counter/record_booth/**"
@@ -63,6 +65,9 @@ on:
       - "docs/engineering-excellence/STREET-PLANNING.md"
       - "docs/depelim-e6-brief.md"
       - "docs/engineering-excellence/EVIDENCE-RETENTION.md"
+      - "docs/MVP-PUSHER-INTEGRATION.md"
+      - "docs/PostRust-architecture-and-product-plan.md"
+      - "docs/engineering-excellence/ENGINE-READINESS.md"
   workflow_dispatch:
 
 # (nov29audit DOCS-18, 2026-11-30) Least-privilege token: every job in
@@ -256,6 +261,9 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/dep-census.sh
+      - name: Slice application ownership and feature boundaries
+        if: runner.os == 'Linux'
+        run: python3 scripts/check-slice-ownership.py
       # (wave-2a, 2026-12-09, the interpreter landing) The engine-wasm
       # retained corpus in CI — the plan §5 Wave-2a's closing
       # obligation ("run the retained corpus in CI"): the spec-suite
@@ -270,11 +278,8 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked -p engine-wasm 2>&1 | tee engine-wasm-tests.log
-      # (depelim E-6, phase E6-1) The hand-rolled WGSL frontend's own
-      # battery: the measured construct/refusal tests and the 43-file
-      # corpus acceptance (the build's @core splice reproduced). The
-      # cross-validation oracle against naga runs inside the renderer
-      # shard; this step is the frontend's standalone gate.
+      # The in-tree WGSL compiler owns parsing, layout and SPIR-V emission.
+      # This step exercises its corpus independently of renderer tests.
       # (orchestrator pin, 2026-12-16) The wgslc leg joins the count
       # census: an uncounted pass/fail leg cannot catch silent test
       # deletion. MEASURED 30/0/6 at 51e6e861 (E6-2's layout battery:
@@ -893,6 +898,20 @@ jobs:
           # (g01, 2026-12-19) The mip fixture's two device tests on
           # the CI lavapipe legs (the render_corner shape).
           SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_mip_levels -- --ignored --nocapture
+      - name: Pusher skin color and shadow readbacks (lavapipe)
+        id: pusher_graphics
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash scripts/ci-pusher-graphics.sh
+      - name: Preserve Pusher device logs and depth pairs
+        if: always() && runner.os == 'Linux' && (steps.pusher_graphics.outcome == 'success' || steps.pusher_graphics.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: pusher-graphics-lavapipe
+          path: ${{ runner.temp }}/pusher-graphics
+          if-no-files-found: error
       - name: Parse the GPU street and product reports (lavapipe)
         if: runner.os == 'Linux'
         shell: bash
@@ -910,12 +929,23 @@ jobs:
                   assert row["sign_oracles"] == row["far_envelopes"] == row["lots"] == 5, row
           PY
           SDL_VIDEODRIVER=offscreen cargo run --locked -p engine-slice --example night_market -- --check "$STREET_EVIDENCE_DIR/night"
-          # Compare the same driver and camera set. The second leg resolves
-          # project art and uses both camera and mirror culling plans.
+          # Compare embedded and saved art, then isolate indexing and
+          # camera/mirror culling on one saved project and camera set.
           market=(cargo run --locked -p engine-slice --example night_market --)
           SDL_VIDEODRIVER=offscreen "${market[@]}" --new-marquee "$RUNNER_TEMP/marquee-project"
           SDL_VIDEODRIVER=offscreen "${market[@]}" --marquee --compact-road --smooth --check-rain "$RUNNER_TEMP/marquee-flat"
-          SDL_VIDEODRIVER=offscreen "${market[@]}" --marquee --compact-road --smooth --cull --capture-rain "$RUNNER_TEMP/marquee-project" "$RUNNER_TEMP/marquee-culled"
+          for mode in project-flat indexed culled; do
+            opts=(--marquee --compact-road --smooth)
+            case "$mode" in
+              indexed) opts+=(--indexed) ;;
+              culled) opts+=(--cull) ;;
+            esac
+            SDL_VIDEODRIVER=offscreen "${market[@]}" "${opts[@]}" --capture-rain "$RUNNER_TEMP/marquee-project" "$RUNNER_TEMP/marquee-$mode"
+          done
+          views=(python3 scripts/check-pusher-graphics.py --views)
+          "${views[@]}" "$RUNNER_TEMP/marquee-flat" "$RUNNER_TEMP/marquee-project-flat"
+          "${views[@]}" "$RUNNER_TEMP/marquee-project-flat" "$RUNNER_TEMP/marquee-indexed"
+          "${views[@]}" "$RUNNER_TEMP/marquee-indexed" "$RUNNER_TEMP/marquee-culled"
           diff -qr "$RUNNER_TEMP/marquee-flat" "$RUNNER_TEMP/marquee-culled"
           for quality in full mid; do
             base="$RUNNER_TEMP/orbit-$quality"
@@ -1521,8 +1551,10 @@ jobs:
           # (fa07, 2026-12-12) The locator's 3 sqlite-gated persist
           # battery tests move the exclusion boundary: MEASURED
           # 159 Linux / 158 non-Linux at the lane tree 0620be76.
-          expected_excluded=157
-          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=156; fi
+          # M1 adds three platform-independent SQLite tests. Keep the
+          # measured Linux/Windows exclusion delta (Darwin is not in this job).
+          expected_excluded=160
+          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=159; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
           [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
           [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
@@ -1573,9 +1605,13 @@ jobs:
             --lib --bins --test presentation_feature --test headless_surface
           a=$(cargo run -q -p engine-slice --no-default-features --features sqlite -- --fingerprint-selftest)
           exe="${CARGO_TARGET_DIR:-target}/debug/engine-slice"
+          if [ -f "$exe.exe" ]; then exe="$exe.exe"; fi
+          saved="$(dirname "$exe")/pusher-headless${exe##*engine-slice}"
+          cp "$exe" "$saved"
           headless=$(python3 -X utf8 scripts/verify-foundations.py "$exe")
           b=$(cargo run -q -p engine-slice -- --fingerprint-selftest)
           desktop=$(python3 -X utf8 scripts/verify-foundations.py "$exe")
+          python3 -X utf8 scripts/verify-pusher.py "$exe" "$saved"
           diff -u <(printf '%s\n' "$headless") <(printf '%s\n' "$desktop")
           if [ "$a" != "$b" ]; then
             echo "the headless build's fingerprint selftest diverged from the default build"
@@ -2162,13 +2198,15 @@ jobs:
           # (fa07 remediation, 2026-12-13) The advisory/probe
           # batteries deleted with the API — MEASURED 935/0/9;
           # Darwin 932, Windows 879.
-          expected=935
+          # Three SQLite-only M1 regressions. Darwin measured 935 passes,
+          # 14 result lines. The three functions have no platform gates.
+          expected=938
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=932 ;;
-            *) expected=879 ;;
+            Darwin) expected=935 ;;
+            *) expected=882 ;;
           esac
           expected_ignored=0
           expected_results=14
@@ -2743,8 +2781,7 @@ jobs:
           # here): the new member is STD-ONLY (no dependency-graph
           # change), sits in NO heavy/tests-shard --test group (its
           # battery runs in the Linux leg's dedicated step), and is
-          # engine-renderer's build-dependency alongside naga until
-          # the E6-5 replacement — no consumer-closure growth).
+          # engine-renderer's shader compiler. E6-5 retired naga.
           members=$(cargo metadata --no-deps --format-version 1 | grep -oE '"workspace_members":\[[^]]*\]' | grep -oE '[A-Za-z0-9_-]+#[0-9][0-9.]*' | sed 's/#.*//' | sort)
           count=$(printf '%s\n' "$members" | wc -l)
           echo "workspace members ($count): $(printf '%s\n' "$members" | tr '\n' ' ')"
@@ -3480,11 +3517,12 @@ jobs:
           # shard 2227/0/11/49 unchanged. Windows and macOS remain UNMEASURED;
           # shared g2 candidate pins are not Windows actuals.
           # (final-ci-pins, 2026-12-24 EST) MEASURED post-listing g1+doc 1326/80/72 on locked Linux and hosted Ubuntu/macOS; Windows measured 1318/80/72. Every new target passes on every OS and every occurrence count matches its echo.
-          expected=1326
+          # Three Pusher tests: importer, editor lifecycle and static proxy (macOS).
+          expected=1329
           # (wave-1b/bc11, historical) Windows previously ran 4 fewer and macOS previously rode the base pin at that tree.
           # (final-ci-pins, 2026-12-24 EST) Hosted run 51726487716 measured Ubuntu job 159905241608 and macOS job 159905242115 at 1326/80/72, so the shared base is directly measured on both. Windows job 159905242343 measured 1318/80/72; its 8-pass delta from the shared base is measured, not the older census inference. All three platforms measured 72 result occurrences. The Linux selftest sum keys on the base.
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1318 ;;  # Measured Windows g1 including the three new targets, hosted run 51726487716.
+            MINGW*|MSYS*|CYGWIN*) expected=1321 ;;  # Same eight-test platform delta, pending hosted confirmation.
           esac
           # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
           # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.

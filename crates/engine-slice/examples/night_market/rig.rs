@@ -162,6 +162,56 @@ pub fn check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path) {
     println!("validation complete, wet return identical");
 }
 
+// Two triangles, one mipmapped texture. No visibility groups, reflection,
+// sky, shadow or post-processing. Keep SDL on the main thread on macOS.
+pub(super) fn filtered_panel(app: &mut ShellApp) {
+    // The taper makes the two triangles sample with different UV gradients.
+    let mut panel = crate::market::program(false);
+    panel.ground = None;
+    panel.materials.truncate(1);
+    panel.textures.truncate(1);
+    panel.mesh.draws.truncate(1);
+    panel.mesh.vertices.truncate(6);
+    let uv = [[0., 1.], [1., 1.], [1., 0.], [0., 1.], [1., 0.], [0., 0.]];
+    for (v, [u, t]) in panel.mesh.vertices.iter_mut().zip(uv) {
+        v.pos = [(u - 0.5) * (0.5 + t), 2.0 - t * 0.7, 0.];
+        v.uv = [u, t];
+        v.normal = [0., 0., 1.];
+    }
+    let mut capture = |panel| {
+        let mut renderer = crate::open_renderer(
+            app,
+            crate::ValidationPreference::On,
+            panel,
+            crate::Look::Original.filters(),
+        )
+        .unwrap();
+        let _ = app.frame();
+        let view = View {
+            x: 0.12,
+            z: 2.91,
+            yaw: 0.01,
+            pitch: -0.065,
+        };
+        renderer.request_frame_capture().unwrap();
+        assert!(crate::draw_with_post(&mut renderer, SIZE, view, false, false).presented);
+        let frame = renderer.take_frame_capture().unwrap().unwrap();
+        assert_eq!((frame.width, frame.height), SIZE);
+        assert!(renderer.stats().validation_active);
+        assert_eq!(renderer.stats().validation_errors, 0);
+        frame.bytes
+    };
+    let flat = capture(panel.clone());
+    assert!(panel.pack_quad_runs().unwrap());
+    let (pixels, rest) = flat.as_chunks::<4>();
+    assert!(rest.is_empty());
+    assert!(pixels.iter().any(|p| p != &pixels[0]), "empty reference");
+    let indexed = capture(panel);
+    let changes = flat.iter().zip(&indexed).filter(|(x, y)| x != y).count();
+    assert_eq!(flat.len(), indexed.len());
+    assert_eq!(changes, 0, "filtered panel changed after packing");
+}
+
 pub fn rain_check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path, look: crate::Look) {
     use crate::rain::{ARCADE, ARRIVAL, CROSSING};
     std::fs::create_dir(dir).expect("provide a new capture directory");

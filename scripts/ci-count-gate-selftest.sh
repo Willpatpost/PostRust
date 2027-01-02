@@ -614,7 +614,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # (exit 0), at that increment the Linux shard sums were 2250/17/53. Other platforms were not inferred.
 # (final-ci-pins, 2026-12-24 EST) MEASURED Linux shard actuals: core 831/3/26, persist 935/0/14, renderer 499/14/13. Locked Linux and hosted Ubuntu agree; mirror sums are 2265/17/53. No other platform aggregate is inferred.
 # Coverage bloom adds three platform-independent renderer tests (499 -> 502).
-aggregate_passed=2268
+# M1 adds three SQLite provider tests to the persist shard.
+aggregate_passed=2271
 # (d2r re-hop-3 completion, 2026-12-20) the D2's renderer +3 composed on main 175894c5: 816 + 935 + 468 = 2219 — the CI actual across all three OSes (run 50590878305) + the lane postfix renderer gate green + the D2CONF fix directive; the release + shard sites move 465 -> 468 in the SAME commit (the lease law; core 816/3/25 + persist 935/0/14 + the renderer ignored 1 + results 9 all UNMOVED — the ignored aggregate 4 + the results aggregate 48 stand).
 # (cook-storage B2+B7 phase 1, 2026-12-19) The overnight hardening
 # controls renderer +4 composed on post-#318 main: 816 + 935 + 465 = 2216
@@ -776,13 +777,13 @@ blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
 # (fa07, 2026-12-12) the persist Darwin/Windows literals move with the
 # +3 sqlite-gated substrate tests (931 -> 934, 878 -> 881 — the same
 # platform-uniform compose as the Linux pin's 934 -> 937).
-persist_darwin_pin=932
+persist_darwin_pin=935
 if printf '%s\n' "$blk" | grep -qF "Darwin) expected=$persist_darwin_pin"; then
   note "persist Darwin pin $persist_darwin_pin present (931 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence pair-of-pairs +5 + the dec2 F-30 cyclic-descent witnesses +2 + the depelim E-3 sha-swap witness +1, platform-uniform)"
 else
   failed "persist Darwin pin $persist_darwin_pin missing"
 fi
-persist_windows_pin=879
+persist_windows_pin=882
 if printf '%s\n' "$blk" | grep -qF "*) expected=$persist_windows_pin"; then
   note "persist Windows pin $persist_windows_pin retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence three + the dec2 F-30 cyclic-descent witnesses +2 + the depelim E-3 sha-swap witness +1, platform-uniform — the composite a3 accounting pair rides the same cfg(unix) gate as its store helper)"
 else
@@ -1019,7 +1020,7 @@ else
 fi
 # (final-ci-pins, 2026-12-24 EST) Directly mirror the measured shared-base and Windows g1 pins.
 blk=$(sed -n "/- name: Tests (heavy shard g1 /,/RESULT-LINE MISMATCH/p" "$wf")
-for lit in 'expected=1326' 'MINGW*|MSYS*|CYGWIN*) expected=1318 ;;' 'expected_results=72'; do
+for lit in 'expected=1329' 'MINGW*|MSYS*|CYGWIN*) expected=1321 ;;' 'expected_results=72'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then note "g1 measured platform pin present: $lit"
   else failed "g1 measured platform pin ABSENT: $lit"; fi
 done
@@ -1134,7 +1135,8 @@ done
 # shard 2227/0/11/49 unchanged. Windows and macOS remain UNMEASURED;
 # shared g2 candidate pins are not Windows actuals.
 # (final-ci-pins, 2026-12-24 EST) MEASURED post-listing Linux groups: g1+doc 1326/80/72, g2 109/14/16, g3 260/7/20. Heavy mirrors are 1695/101/108; hosted Ubuntu agrees and every new target passes on every OS.
-[ "$heavy_sum_p" -eq 1695 ] && note "the three heavy-group passed pins sum to the current aggregate (1695)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1695"
+# Pusher adds three passing g1 tests (import, lifecycle, static proxy).
+[ "$heavy_sum_p" -eq 1698 ] && note "the three heavy-group passed pins sum to the current aggregate (1698)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1698"
 # (d2 storage hop, 2026-12-19) the +2 slice lib witnesses (the A1 registration-boundary refusal + the A2 bound/parse batteries; platform-uniform; ignored + result lines unmoved): g1 1150 -> 1152 / Win 1144 -> 1146; the heavy sum 1513 -> 1515 (MEASURED 1152/67/67 at 7bba86b9 by the lane's verbatim pair, Chain/Doc EXIT 0, ZERO FAILED-lines — raw log + summary retained at d2-evidence/; the orchestrator re-parsed at intake — digit-exact; the pin commit moves the workflow mirrors in the SAME commit per the lease law; CI + the review re-derive).
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.

@@ -3880,6 +3880,60 @@ fn an_asset_bearing_campaign_backs_up_carries_and_restores_its_art() {
         }
         set
     };
+    // Restoring only carries the manifest's files. Verification must
+    // therefore work without opening any adjacent SQLite state.
+    {
+        let set = copy_set("isolated-audit");
+        for suffix in ["-wal", "-shm", "-journal"] {
+            std::fs::create_dir(set.join(format!("store.db{suffix}"))).unwrap();
+        }
+        let summary = verify_backup(&set).expect("verification isolates SQLite sidecars");
+        assert_eq!(summary.head, verify_backup(&backup).unwrap().head);
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let path = set.join(format!("store.db{suffix}"));
+            assert_eq!(std::fs::read_dir(path).unwrap().count(), 0);
+        }
+    }
+    // Even identical bytes from another set cannot make an incomplete
+    // archive portable. Exercise each possible redirection separately.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        for entry in [
+            PathBuf::from("MANIFEST"),
+            PathBuf::from("store.db"),
+            PathBuf::from("journal.t1"),
+            PathBuf::from("assets"),
+            PathBuf::from("assets").join(shared.hex()),
+        ] {
+            let set = copy_set(&format!(
+                "link-{}",
+                entry.file_name().unwrap().to_string_lossy()
+            ));
+            let link = set.join(&entry);
+            if link.is_dir() {
+                std::fs::remove_dir_all(&link).unwrap();
+            } else {
+                std::fs::remove_file(&link).unwrap();
+            }
+            symlink(backup.join(&entry).canonicalize().unwrap(), &link).unwrap();
+            assert!(
+                matches!(verify_backup(&set), Err(BackupError::Layout { .. })),
+                "{entry:?}"
+            );
+            if entry == Path::new("MANIFEST") {
+                assert!(matches!(
+                    read_asset_inventory(&set),
+                    Err(BackupError::Layout { .. })
+                ));
+                assert!(matches!(
+                    read_bound_provenance(&set),
+                    Err(BackupError::Layout { .. })
+                ));
+            }
+            assert!(std::fs::read_link(&link).is_ok());
+        }
+    }
     // A MISSING payload: an incomplete set.
     {
         let set = copy_set("fa11-missing");
@@ -4312,6 +4366,32 @@ fn an_injected_restore_sync_failure_accounts_for_every_created_file() {
          assets directory)"
     );
     assert!(verify_backup(&backup).is_ok(), "the source set stands");
+    // A borrowed empty directory must be synced on success but never
+    // removed on failure, whether copying or final publication failed.
+    let assets = project.join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    let db = project.join("store.db");
+    let journal = project.join("journal.t1");
+    engine_slice::backup::test_fail_next_asset_rename();
+    assert!(matches!(
+        restore_backup(&backup, &db, &journal),
+        Err(BackupError::Io {
+            op: "publish the restored asset",
+            ..
+        })
+    ));
+    assert_eq!(std::fs::read_dir(&assets).unwrap().count(), 0);
+    assert!(!db.exists() && !journal.exists());
+    engine_slice::backup::test_fail_next_restore_sync();
+    assert!(matches!(
+        restore_backup(&backup, &db, &journal),
+        Err(BackupError::Durability {
+            artifact: "restored assets-directory sync",
+            ..
+        })
+    ));
+    assert_eq!(std::fs::read_dir(&assets).unwrap().count(), 0);
+    assert!(!db.exists() && !journal.exists());
     // The retry (the seam is one-shot) completes.
     restore_backup(
         &backup,
@@ -4403,6 +4483,33 @@ fn a_dangling_symlink_at_an_asset_destination_refuses_and_never_touches_it() {
     // SECOND so the first claim's leak is proven too).
     let destination = project.clone();
     let assets_dir = destination.join("assets");
+    let db = destination.join("store.db");
+    let journal = destination.join("journal.t1");
+    let outside = root.0.join("other-project");
+    std::fs::create_dir(&outside).unwrap();
+    symlink(&outside, &assets_dir).unwrap();
+    assert!(matches!(
+        restore_backup(&backup, &db, &journal),
+        Err(BackupError::Layout { .. })
+    ));
+    assert_eq!(std::fs::read_link(&assets_dir).unwrap(), outside);
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    assert!(!db.exists() && !journal.exists());
+    std::fs::remove_file(&assets_dir).unwrap();
+
+    // An early claim refusal must also release a freshly created directory.
+    for path in [&db, &journal] {
+        symlink(outside.join("missing"), path).unwrap();
+        assert!(matches!(
+            restore_backup(&backup, &db, &journal),
+            Err(BackupError::Io { .. })
+        ));
+        assert_eq!(std::fs::read_link(path).unwrap(), outside.join("missing"));
+        assert!(!assets_dir.exists());
+        std::fs::remove_file(path).unwrap();
+        assert!(!db.exists() && !journal.exists());
+    }
+
     std::fs::create_dir_all(&assets_dir).unwrap();
     let symlinked = assets_dir.join(shared.hex());
     symlink("/a/target/that/does/not/exist", &symlinked).unwrap();
@@ -4425,12 +4532,7 @@ fn a_dangling_symlink_at_an_asset_destination_refuses_and_never_touches_it() {
         std::fs::symlink_metadata(&symlinked).is_ok(),
         "the pre-existing dangling symlink is NOT removed on the refusal"
     );
-    // EVERY attempt-created file is removed: the pair, the earlier
-    // claimed payload — and the attempt-created assets directory is
-    // gone (the symlink inside it is a PRE-EXISTING entry; the
-    // directory removal must therefore FAIL, proving the cleanup
-    // never destroys the pre-existing object — the refusal names
-    // the leftover for the operator).
+    // Release the pair and earlier claim, preserving the existing directory.
     assert!(!destination.join("store.db").exists());
     assert!(!destination.join("journal.t1").exists());
     assert!(

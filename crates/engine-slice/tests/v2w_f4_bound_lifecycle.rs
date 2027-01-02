@@ -1960,6 +1960,83 @@ fn the_concurrent_creation_is_race_safe() {
     assert_eq!(root, root_id);
 }
 
+/// The public crossing checks existing residue before the lower-level
+/// creation call. A live writer's unpublished header is not crash residue.
+#[cfg(feature = "crash-test-seams")]
+fn public_bootstrap_waits_for_header_publication(release_during_wait: bool) {
+    use engine_persist::journal::creation_gap_seam as seam;
+
+    let dir = TestDir::new("public-bootstrap-gap");
+    let store = StoreLocation::Directory(dir.store());
+    let root = dir.journal();
+    let open = || SessionCrossing::open_bound_bootstrap(&store, &root, "public-gap");
+    seam::begin_scenario();
+    std::thread::scope(|scope| {
+        let creator = scope.spawn(|| {
+            seam::arm_creator();
+            drop(open().expect("the creator publishes the header and binding"));
+        });
+        seam::wait_creator_parked();
+        assert_eq!(std::fs::metadata(&root).unwrap().len(), 0);
+        if release_during_wait {
+            let competitor = scope.spawn(|| {
+                seam::arm_competitor();
+                open().err()
+            });
+            let progress = seam::wait_competitor_progress();
+            seam::release_creator();
+            assert_eq!(progress, seam::CompetitorProgress::LockContended);
+            let result = competitor.join().unwrap();
+            assert!(
+                matches!(
+                    result,
+                    Some(TransitionError::JournalFailed(PipelineError::Medium(
+                        MediumError::Contention { .. }
+                    )))
+                ),
+                "a concurrent binding invalidates the pre-lock observation: {result:?}"
+            );
+        } else {
+            let competitor = open().err();
+            seam::release_creator();
+            assert!(
+                matches!(&competitor, Some(TransitionError::JournalFailed(PipelineError::Journal(
+                    engine_persist::JournalError::Busy { path }
+                ))) if *path == root),
+                "an unpublished header must report contention: {competitor:?}"
+            );
+        }
+        creator.join().unwrap();
+    });
+    let complete = std::fs::read(&root).unwrap();
+    let (founding, root_id) = installed_binding(&dir.store());
+    assert_eq!(
+        complete,
+        engine_persist::journal::bound_header_bytes(&founding, &root_id)
+    );
+    drop(open().expect("retry after creator release joins the installed binding"));
+    assert_eq!(std::fs::read(&root).unwrap(), complete);
+}
+
+#[cfg(feature = "crash-test-seams")]
+fn public_bootstrap_preserves_empty_residue() {
+    let dir = TestDir::new("empty-residue");
+    let empty = dir.bound_journal();
+    std::fs::write(&empty, []).unwrap();
+    let other = StoreLocation::Directory(dir.0.join("empty-store"));
+    let error = SessionCrossing::open_bound_bootstrap(&other, &empty, "empty")
+        .err()
+        .expect("genuine empty residue refuses");
+    assert!(matches!(
+        error,
+        TransitionError::InstallIncompatible {
+            detail: "journal-root/residue-empty",
+            ..
+        }
+    ));
+    assert_eq!(std::fs::metadata(empty).unwrap().len(), 0);
+}
+
 /// (PERSIST-RACE, 2026-12-12) THE DETERMINISTIC INTERLEAVING
 /// REPRODUCTION of the CI race the flaky witness above caught twice
 /// (PR #257 run 49014696810 + PR #260 run 49033827799, both the
@@ -1981,6 +2058,9 @@ fn the_concurrent_creation_is_race_safe() {
 fn the_mid_creation_gap_never_surfaces_as_corruption_to_a_competitor() {
     use engine_persist::journal::creation_gap_seam::CompetitorProgress;
     let _seam = SEAM_SERIALIZER.lock().unwrap();
+    public_bootstrap_waits_for_header_publication(false);
+    public_bootstrap_waits_for_header_publication(true);
+    public_bootstrap_preserves_empty_residue();
     let dir = TestDir::new("race-creation-gap");
     let store = dir.store();
     let journal_root = dir.journal();
@@ -2022,6 +2102,15 @@ fn the_mid_creation_gap_never_surfaces_as_corruption_to_a_competitor() {
     // ON ITS OWN — no park, no forced blocking: its first boundary
     // event is reported through the seam.
     engine_persist::journal::creation_gap_seam::wait_creator_parked();
+    assert!(
+        journal_root.exists(),
+        "the original scenario reaches the post-data-create gap"
+    );
+    assert_eq!(
+        std::fs::read(&journal_root).unwrap().len(),
+        0,
+        "the original scenario parks with the header unpublished"
+    );
     let handle_b = std::thread::spawn(move || {
         engine_persist::journal::creation_gap_seam::arm_competitor();
         let mut medium = LocalFileMedium::open(&store_for_b).unwrap();
@@ -2066,6 +2155,286 @@ fn the_mid_creation_gap_never_surfaces_as_corruption_to_a_competitor() {
         engine_persist::journal::bound_header_bytes(&founding_id, &root_id).len(),
         "exactly one header — never doubled, never truncated"
     );
+    // A second scenario pins the exact sidecar-create→try_lock window:
+    // the creator holds the atomic gate before any sidecar exists, and the
+    // competitor can report only gate contention — never prior journal life.
+    let gated_root = dir.bound_journal();
+    let gated_location = JournalRootBinding::normalize_location(&gated_root);
+    let gated_root_id = journal_root_id(&founding_id, &gated_location);
+    let mut gate_name = gated_root.file_name().unwrap().to_os_string();
+    gate_name.push(".creating");
+    let gate_path = gated_root.with_file_name(gate_name);
+    let mut lock_name = gated_root.file_name().unwrap().to_os_string();
+    lock_name.push(".lock");
+    let lock_path = gated_root.with_file_name(lock_name);
+    engine_persist::journal::creation_gap_seam::begin_scenario();
+    let gated_root_for_a = gated_root.clone();
+    let gated_store_for_a = store.clone();
+    let handle_a = std::thread::spawn(move || {
+        engine_persist::journal::creation_gap_seam::arm_creator_before_sidecar();
+        let mut medium = LocalFileMedium::open(&gated_store_for_a).unwrap();
+        let journal = engine_persist::reclaim::create_campaign_bound_journal(
+            &mut medium,
+            &gated_root_for_a,
+            &founding_id,
+        )
+        .expect("the gated creator completes once released");
+        drop(journal);
+    });
+    engine_persist::journal::creation_gap_seam::wait_creator_parked();
+    assert!(gate_path.exists(), "the creator holds the atomic gate");
+    assert!(
+        !lock_path.exists(),
+        "no sidecar may be visible while the creator is parked before sidecar creation"
+    );
+    let gated_root_for_b = gated_root.clone();
+    let gated_store_for_b = store.clone();
+    let handle_b = std::thread::spawn(move || {
+        engine_persist::journal::creation_gap_seam::arm_competitor();
+        let mut medium = LocalFileMedium::open(&gated_store_for_b).unwrap();
+        let journal = engine_persist::reclaim::create_campaign_bound_journal(
+            &mut medium,
+            &gated_root_for_b,
+            &founding_id,
+        )
+        .expect("the gated competitor adopts the complete journal");
+        drop(journal);
+    });
+    let progress = engine_persist::journal::creation_gap_seam::wait_competitor_progress();
+    assert!(
+        matches!(progress, CompetitorProgress::CreationGateContended),
+        "the competitor waits at the gate, not at a false prior-life read: {progress:?}"
+    );
+    assert!(
+        !lock_path.exists(),
+        "gate contention cannot expose a sidecar before the creator releases it"
+    );
+    engine_persist::journal::creation_gap_seam::release_creator();
+    handle_a.join().unwrap();
+    handle_b.join().unwrap();
+    let gated_scan =
+        engine_persist::journal::scan_bound_file(&gated_root, &founding_id, &gated_root_id)
+            .expect("the gated root carries exactly one valid bound journal");
+    assert!(gated_scan.committed.is_empty());
+    assert_eq!(gated_scan.tail, engine_persist::TailState::Clean);
+    assert_eq!(
+        std::fs::read(&gated_root).unwrap().len(),
+        engine_persist::journal::bound_header_bytes(&founding_id, &gated_root_id).len(),
+        "the gated creation also initializes exactly one header"
+    );
+
+    // A stale gate fails closed even behind a complete journal. Recovery is
+    // an explicit owner action after quiescence, never automatic deletion.
+    std::fs::create_dir(&gate_path).unwrap();
+    let before = std::fs::read(&gated_root).unwrap();
+    let started = std::time::Instant::now();
+    let mut medium = LocalFileMedium::open(&store).unwrap();
+    let error = match engine_persist::reclaim::create_campaign_bound_journal(
+        &mut medium,
+        &gated_root,
+        &founding_id,
+    ) {
+        Err(engine_persist::reclaim::BoundCreationError::Journal(error)) => error,
+        Err(other) => panic!("unexpected stale-gate error: {other:?}"),
+        Ok(_) => panic!("a stale gate never bypasses the acquisition timeout"),
+    };
+    assert!(
+        matches!(error, engine_persist::JournalError::Busy { ref path } if *path == gate_path),
+        "the complete-journal stale gate also names the gate: {error:?}"
+    );
+    let first_elapsed = started.elapsed();
+    assert!(first_elapsed >= std::time::Duration::from_secs(2));
+    assert!(first_elapsed < std::time::Duration::from_secs(10));
+    assert_eq!(std::fs::read(&gated_root).unwrap(), before);
+    assert!(gate_path.exists());
+    drop(medium);
+
+    // Owner-directed recovery: all creators are quiescent, so remove only the
+    // namespace gate and retry the ordinary adoption path on identical bytes.
+    std::fs::remove_dir(&gate_path).unwrap();
+    let mut medium = LocalFileMedium::open(&store).unwrap();
+    let journal = engine_persist::reclaim::create_campaign_bound_journal(
+        &mut medium,
+        &gated_root,
+        &founding_id,
+    )
+    .expect("explicit owner recovery permits normal adoption");
+    drop(journal);
+    assert!(!gate_path.exists());
+    assert_eq!(std::fs::read(&gated_root).unwrap(), before);
+
+    // An empty-root stale gate has no evidence to recover and fails closed
+    // with Busy naming the gate, rather than manufacturing a fresh root.
+    let empty_root = dir.journal().with_extension("empty-gate.t1");
+    let mut empty_gate_name = empty_root.file_name().unwrap().to_os_string();
+    empty_gate_name.push(".creating");
+    let empty_gate = empty_root.with_file_name(empty_gate_name);
+    std::fs::create_dir(&empty_gate).unwrap();
+    let started = std::time::Instant::now();
+    let mut medium = LocalFileMedium::open(&store).unwrap();
+    let error = match engine_persist::reclaim::create_campaign_bound_journal(
+        &mut medium,
+        &empty_root,
+        &founding_id,
+    ) {
+        Err(engine_persist::reclaim::BoundCreationError::Journal(error)) => error,
+        Err(other) => panic!("unexpected empty-gate error: {other:?}"),
+        Ok(_) => panic!("an empty-root stale gate never authorizes creation"),
+    };
+    assert!(
+        matches!(error, engine_persist::JournalError::Busy { ref path } if *path == empty_gate),
+        "the timeout names the blocking gate: {error:?}"
+    );
+    assert!(started.elapsed() >= std::time::Duration::from_secs(2));
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert!(empty_gate.exists());
+    assert!(!empty_root.exists());
+
+    // Cleanup failure happens before data-file work: no durable success is
+    // ambiguous, and the removal error is surfaced with the gate preserved.
+    let cleanup_root = dir.bound_journal().with_extension("cleanup.t1");
+    let mut cleanup_gate_name = cleanup_root.file_name().unwrap().to_os_string();
+    cleanup_gate_name.push(".creating");
+    let cleanup_gate = cleanup_root.with_file_name(cleanup_gate_name);
+    engine_persist::journal::creation_gap_seam::begin_scenario();
+    let cleanup_root_for_thread = cleanup_root.clone();
+    let cleanup_store_for_thread = store.clone();
+    let handle = std::thread::spawn(move || {
+        engine_persist::journal::creation_gap_seam::arm_creator_before_sidecar();
+        let mut medium = LocalFileMedium::open(&cleanup_store_for_thread).unwrap();
+        engine_persist::reclaim::create_campaign_bound_journal(
+            &mut medium,
+            &cleanup_root_for_thread,
+            &founding_id,
+        )
+    });
+    engine_persist::journal::creation_gap_seam::wait_creator_parked();
+    std::fs::write(cleanup_gate.join("blocker"), b"keep").unwrap();
+    engine_persist::journal::creation_gap_seam::release_creator();
+    let error = match handle.join().unwrap() {
+        Err(engine_persist::reclaim::BoundCreationError::Journal(error)) => error,
+        Err(other) => panic!("unexpected cleanup error: {other:?}"),
+        Ok(_) => panic!("cleanup failure never returns a durable success"),
+    };
+    assert!(
+        error.to_string().contains("remove journal creation gate"),
+        "the cleanup failure is surfaced: {error:?}"
+    );
+    assert!(!cleanup_root.exists());
+    assert!(cleanup_gate.join("blocker").exists());
+
+    // The existing standard error chain exposes the actual primary variant.
+    fn lock_failure(error: &engine_persist::JournalError) -> Option<&engine_persist::JournalError> {
+        use std::error::Error;
+        error.source()?.source()?.downcast_ref()
+    }
+
+    // Simultaneous lock and cleanup failures retain both messages instead of
+    // discarding either side of the failure.
+    let dual_root = dir.bound_journal().with_extension("dual.t1");
+    let mut dual_gate_name = dual_root.file_name().unwrap().to_os_string();
+    dual_gate_name.push(".creating");
+    let dual_gate = dual_root.with_file_name(dual_gate_name);
+    let mut dual_lock_name = dual_root.file_name().unwrap().to_os_string();
+    dual_lock_name.push(".lock");
+    let dual_lock = dual_root.with_file_name(dual_lock_name);
+    std::fs::create_dir(&dual_lock).unwrap();
+    engine_persist::journal::creation_gap_seam::begin_scenario();
+    let dual_root_for_thread = dual_root.clone();
+    let dual_store_for_thread = store.clone();
+    let handle = std::thread::spawn(move || {
+        engine_persist::journal::creation_gap_seam::arm_creator_before_sidecar();
+        let mut medium = LocalFileMedium::open(&dual_store_for_thread).unwrap();
+        engine_persist::reclaim::create_campaign_bound_journal(
+            &mut medium,
+            &dual_root_for_thread,
+            &founding_id,
+        )
+    });
+    engine_persist::journal::creation_gap_seam::wait_creator_parked();
+    std::fs::write(dual_gate.join("blocker"), b"keep").unwrap();
+    engine_persist::journal::creation_gap_seam::release_creator();
+    let error = match handle.join().unwrap() {
+        Err(engine_persist::reclaim::BoundCreationError::Journal(error)) => error,
+        Err(other) => panic!("unexpected dual failure: {other:?}"),
+        Ok(_) => panic!("dual failure never returns a durable success"),
+    };
+    let message = error.to_string();
+    assert!(message.contains("open journal lock"), "{message}");
+    assert!(
+        message.contains("remove journal creation gate"),
+        "{message}"
+    );
+    assert!(
+        matches!(
+            lock_failure(&error),
+            Some(engine_persist::JournalError::Io { .. })
+        ),
+        "an ordinary lock I/O failure is not contention: {error:?}"
+    );
+    assert!(!dual_root.exists());
+
+    // A primary lock-contention failure plus cleanup failure must retain the
+    // typed contention category as well as both messages.
+    let contention_root = dir.bound_journal().with_extension("contention-dual.t1");
+    let mut contention_gate_name = contention_root.file_name().unwrap().to_os_string();
+    contention_gate_name.push(".creating");
+    let contention_gate = contention_root.with_file_name(contention_gate_name);
+    engine_persist::journal::creation_gap_seam::begin_scenario();
+    let contention_root_for_thread = contention_root.clone();
+    let contention_store_for_thread = store.clone();
+    let handle = std::thread::spawn(move || {
+        engine_persist::journal::creation_gap_seam::arm_creator_before_sidecar();
+        let mut medium = LocalFileMedium::open(&contention_store_for_thread).unwrap();
+        engine_persist::reclaim::create_campaign_bound_journal(
+            &mut medium,
+            &contention_root_for_thread,
+            &founding_id,
+        )
+    });
+    engine_persist::journal::creation_gap_seam::wait_creator_parked();
+    let held_lock = engine_persist::journal::open_lock_file(&contention_root).unwrap();
+    std::fs::write(contention_gate.join("blocker"), b"keep").unwrap();
+    engine_persist::journal::creation_gap_seam::release_creator();
+    let error = match handle.join().unwrap() {
+        Err(engine_persist::reclaim::BoundCreationError::Journal(error)) => error,
+        Err(other) => panic!("unexpected contention dual failure: {other:?}"),
+        Ok(_) => panic!("contention dual failure never returns a durable success"),
+    };
+    drop(held_lock);
+    let message = error.to_string();
+    assert!(message.contains("journal is already in use"), "{message}");
+    assert!(
+        message.contains("remove journal creation gate"),
+        "{message}"
+    );
+    match &error {
+        engine_persist::JournalError::Io { op, source, .. } => {
+            assert_eq!(*op, "open journal lock and release creation gate");
+            assert_eq!(source.kind(), std::io::ErrorKind::WouldBlock);
+        }
+        other => panic!("dual failure retains its Io evidence: {other:?}"),
+    }
+    assert!(
+        matches!(lock_failure(&error), Some(engine_persist::JournalError::Busy { path }) if *path == contention_root),
+        "primary lock contention remains classified: {error:?}"
+    );
+    let unrelated = engine_persist::JournalError::Io {
+        op: "unrelated operation",
+        path: contention_root.display().to_string(),
+        source: std::io::Error::new(std::io::ErrorKind::WouldBlock, "unrelated"),
+    };
+    assert!(lock_failure(&unrelated).is_none());
+    let synthetic = engine_persist::JournalError::Io {
+        op: "open journal lock and release creation gate",
+        path: contention_root.display().to_string(),
+        source: std::io::Error::new(std::io::ErrorKind::WouldBlock, "synthetic"),
+    };
+    assert!(
+        lock_failure(&synthetic).is_none(),
+        "operation and kind alone do not prove primary Busy: {synthetic:?}"
+    );
+    assert!(!contention_root.exists());
 }
 
 /// (PERSIST-RACE) The seam-isolation witness (the PERSIST-11

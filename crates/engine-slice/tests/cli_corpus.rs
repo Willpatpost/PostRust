@@ -39,6 +39,14 @@ use std::process::{Command, Output};
 
 mod common;
 
+#[cfg(all(
+    feature = "sqlite",
+    feature = "presentation",
+    feature = "crash-test-seams"
+))]
+#[path = "cli_corpus/pusher_recovery.rs"]
+mod pusher_recovery;
+
 fn run_binary(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_engine-slice"))
         .args(args)
@@ -1045,6 +1053,14 @@ const JOINT_DISTINCT_HEX: &str = "71da5783217c8714207c5495729dfb703caccaa7066d43
 #[test]
 #[cfg(feature = "sqlite")]
 fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
+    #[cfg(all(
+        feature = "sqlite",
+        feature = "presentation",
+        feature = "crash-test-seams"
+    ))]
+    if pusher_recovery::child() {
+        return;
+    }
     // THE JOINT ACCEPTANCE (plan §2): keep a source oracle, capture
     // and verify a CLOSED disposable project with two references to
     // shared content and another distinct payload, move the original
@@ -1413,6 +1429,12 @@ fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
     );
     let _ = &report;
     std::fs::remove_dir_all(root).unwrap();
+    #[cfg(all(
+        feature = "sqlite",
+        feature = "presentation",
+        feature = "crash-test-seams"
+    ))]
+    pusher_recovery::exercise();
 }
 
 /// THE SCRIPTED BIND SURFACE (the experience-connect lane):

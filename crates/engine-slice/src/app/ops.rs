@@ -197,13 +197,15 @@ impl OpStack {
         self.undo.push(op);
     }
 
-    /// Pops one undo step onto the redo stack, returning the op —
-    /// the caller applies its before-value (the state the edit
-    /// found). `None` when the history is empty.
-    pub(super) fn undo(&mut self) -> Option<SceneOp> {
+    /// Advance after the inverse commits. The caller can refresh the
+    /// redo snapshot with the exact object removed by that inverse.
+    pub(super) fn undo(&mut self) -> Option<&mut SceneOp> {
         let op = self.undo.pop()?;
-        self.redo.push(op.clone());
-        Some(op)
+        Some(self.offer_redo(op))
+    }
+
+    pub(super) fn clear_redo(&mut self) {
+        self.redo.clear();
     }
 
     /// Pops one redo step back onto the undo stack, returning the
@@ -238,8 +240,9 @@ impl OpStack {
     /// through the same pop and a new edit's
     /// [`Self::commit`]-clear kills it under the same rule as every
     /// other redo (the owner's ruling, one branch).
-    pub(super) fn offer_redo(&mut self, op: SceneOp) {
+    pub(super) fn offer_redo(&mut self, op: SceneOp) -> &mut SceneOp {
         self.redo.push(op);
+        self.redo.last_mut().expect("just pushed a redo op")
     }
 }
 
@@ -274,9 +277,9 @@ mod tests {
         ops.commit(op([2.0; 3], [3.0; 3]));
         assert!(ops.can_undo() && !ops.can_redo());
         // Undo walks back: 3 -> 2 -> 1 -> born.
-        assert_eq!(ops.undo(), Some(op([2.0; 3], [3.0; 3])));
-        assert_eq!(ops.undo(), Some(op([1.0; 3], [2.0; 3])));
-        assert_eq!(ops.undo(), Some(op([0.0; 3], [1.0; 3])));
+        assert_eq!(ops.undo().cloned(), Some(op([2.0; 3], [3.0; 3])));
+        assert_eq!(ops.undo().cloned(), Some(op([1.0; 3], [2.0; 3])));
+        assert_eq!(ops.undo().cloned(), Some(op([0.0; 3], [1.0; 3])));
         assert!(!ops.can_undo(), "the undo history emptied");
         assert!(ops.can_redo(), "the redo branch holds the walk");
         // Redo re-applies in order: born -> 1 -> 2 -> 3.
@@ -301,7 +304,7 @@ mod tests {
         let mut ops = OpStack::new();
         ops.commit(op([0.0; 3], [1.0; 3]));
         ops.commit(op([1.0; 3], [2.0; 3]));
-        assert_eq!(ops.undo(), Some(op([1.0; 3], [2.0; 3])));
+        assert_eq!(ops.undo().cloned(), Some(op([1.0; 3], [2.0; 3])));
         assert!(ops.can_redo(), "undo opened a redo branch");
         // The new edit clears it.
         ops.commit(op([1.0; 3], [9.0; 3]));
@@ -309,8 +312,8 @@ mod tests {
         assert_eq!(ops.redo(), None, "the branch stays cleared");
         // The undo history carries both surviving edits.
         assert_eq!(ops.depth(), 2);
-        assert_eq!(ops.undo(), Some(op([1.0; 3], [9.0; 3])));
-        assert_eq!(ops.undo(), Some(op([0.0; 3], [1.0; 3])));
+        assert_eq!(ops.undo().cloned(), Some(op([1.0; 3], [9.0; 3])));
+        assert_eq!(ops.undo().cloned(), Some(op([0.0; 3], [1.0; 3])));
         assert!(!ops.can_undo());
     }
 
@@ -341,13 +344,13 @@ mod tests {
         // (0). Every op is self-contained, so the eviction only
         // limits reach: the restored state really existed.
         assert_eq!(
-            ops.undo(),
+            ops.undo().cloned(),
             Some(op([135.0; 3], [136.0; 3])),
             "undo pops the newest commit first"
         );
         let mut deepest = None;
         while ops.can_undo() {
-            deepest = ops.undo();
+            deepest = ops.undo().cloned();
         }
         assert_eq!(
             deepest,
@@ -389,7 +392,7 @@ mod tests {
         // The pops return the peeked op — the peek is the pop's
         // promise.
         assert_eq!(ops.redo(), Some(op([1.0; 3], [2.0; 3])));
-        assert_eq!(ops.undo(), Some(op([1.0; 3], [2.0; 3])));
+        assert_eq!(ops.undo().cloned(), Some(op([1.0; 3], [2.0; 3])));
         assert_eq!(ops.next_undo(), Some(&op([0.0; 3], [1.0; 3])));
     }
 

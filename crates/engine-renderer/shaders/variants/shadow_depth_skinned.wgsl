@@ -24,6 +24,8 @@
 
 // @core:pose_storage
 
+// @core:shadow_plane
+
 @vertex
 fn vs_main(@location(0) pos: vec3<f32>,
            @location(1) normal: vec3<f32>,
@@ -42,7 +44,7 @@ fn vs_main(@location(0) pos: vec3<f32>,
     let world = m * skinned;
     // Return the light-space clip position. The epilogue's
     // ADJUST_COORDINATE_SPACE negates y in the generated SPIR-V.
-    return light.light_view_proj * world;
+    return plane_position(world, mat3x3<f32>(i_col0.xyz, i_col1.xyz, i_col2.xyz) * skinned_n);
 }
 
 // Depth-only: the rasterizer writes the interpolated light-space

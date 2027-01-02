@@ -11,6 +11,11 @@ mod import;
 mod path_field;
 mod preview;
 mod project;
+#[cfg(feature = "test-support")]
+mod pusher_device;
+mod pusher_view;
+#[cfg(feature = "test-support")]
+pub use pusher_device::check_pusher_room;
 mod run;
 mod view;
 pub use run::run_hub;
@@ -116,6 +121,8 @@ enum Action {
     /// import/place flow; the form is the project screen's modal
     /// sub-state).
     Import,
+    ImportPusher,
+    AssignCollider,
     /// M5: confirm the live import form (Enter, or the form's own
     /// Import button).
     ConfirmImport,
@@ -173,6 +180,7 @@ enum Screen {
 
 /// Tracks the preview displayed for the project's authored scene.
 struct Composition {
+    player: Option<(u64, engine_animation::gltf_skin::PoseBlock)>,
     /// Expanded vertex count of the last successful placed preview, including the room.
     /// Its absence enables the crate box for an empty or refused preview.
     placed_vertices: Option<usize>,
@@ -305,6 +313,7 @@ struct ProjectScreen {
     /// while live the form owns the keyboard and consumes presses;
     /// Enter imports, Esc cancels, every other gesture waits).
     import: Option<PathField>,
+    importing_pusher: bool,
     /// EXPERIENCE-CONNECT: the bind form's live sign-identity entry —
     /// the same modal sub-state shape as the import form (while live
     /// the form owns the keyboard; Enter binds through the shared
@@ -1096,7 +1105,9 @@ impl Hub {
             (Screen::Project(_), Action::Pause) => self.toggle_play_pause(),
             (Screen::Project(_), Action::Step) => self.request_play_step(),
             (Screen::Project(_), Action::Stop) => self.stop_play(),
-            (Screen::Project(_), Action::Import) => self.open_import_form(),
+            (Screen::Project(_), Action::Import) => self.open_import_form(false),
+            (Screen::Project(_), Action::ImportPusher) => self.open_import_form(true),
+            (Screen::Project(_), Action::AssignCollider) => self.assign_collider(),
             (Screen::Project(_), Action::ConfirmImport) => {
                 self.confirm_import(MAX_PREVIEW_VERTICES)
             }
@@ -1166,15 +1177,11 @@ impl Hub {
         // room that plays, hierarchy included). A checked refusal names
         // the correction and leaves the authoring state and any prior
         // session untouched.
-        let pose = state
-            .current_translation(state.edit.held())
-            .unwrap_or_else(|| state.edit.translation());
-        match state.service.derive_scene_play_checked(
-            state.edit.held(),
-            pose,
-            |id| state.current_translation(id),
-            |id| state.current_transform(id),
-        ) {
+        match state
+            .service
+            .derive_scene_play_checked(state.edit.held(), None, |object| {
+                state.current_transform(object)
+            }) {
             Ok(play) => {
                 state.play = Some(play.into_live_preview());
                 self.error = None;
@@ -1403,6 +1410,10 @@ impl Hub {
             self.error = Some("Select an object to duplicate.".to_owned());
             return;
         };
+        if let Err(why) = state.check_duplicate_preview(id, MAX_PREVIEW_VERTICES) {
+            self.error = Some(why);
+            return;
+        }
         // The copy spawns beside its source (a fixed diagonal offset
         // — exact f32 addition, so the copy is VISIBLY distinct and
         // pickable beside the original, never an unpickable
@@ -1682,6 +1693,8 @@ impl Hub {
             && state.play.is_none()
         {
             match key {
+                Keycode::K => return KeyRoute::Action(Action::ImportPusher),
+                Keycode::G => return KeyRoute::Action(Action::AssignCollider),
                 Keycode::W => return KeyRoute::GizmoTranslate,
                 Keycode::E => return KeyRoute::GizmoRotate,
                 Keycode::R => return KeyRoute::GizmoScale,

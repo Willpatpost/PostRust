@@ -692,3 +692,25 @@ pub fn pusher_pose_grid(
     }
     Ok(())
 }
+
+/// The renderer uploads one fixed mesh. Reject a different vertex stream
+/// before assigning an animation to it, including signed-zero changes.
+#[cfg(any(feature = "presentation", feature = "sqlite"))]
+pub(crate) fn check_pusher_mesh(
+    mesh: &[SkinnedVertex],
+    expected: &[SkinnedVertex],
+) -> Result<(), &'static str> {
+    if mesh.len() != expected.len()
+        || mesh.iter().zip(expected).any(|(a, b)| {
+            a.pos.map(f32::to_bits) != b.pos.map(f32::to_bits)
+                || a.normal.map(f32::to_bits) != b.normal.map(f32::to_bits)
+                || a.uv.map(f32::to_bits) != b.uv.map(f32::to_bits)
+                || a.joints != b.joints
+                || a.weights.map(f32::to_bits) != b.weights.map(f32::to_bits)
+        })
+    {
+        Err("mesh does not match the resident Pusher vertex stream")
+    } else {
+        Ok(())
+    }
+}

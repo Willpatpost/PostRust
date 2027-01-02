@@ -3968,6 +3968,36 @@ pub(super) mod tests {
 
         assert!(state.composed_program().is_some());
         assert!(state.take_refusal().is_none());
+        // Older documents may also inherit a skin. The single-art
+        // collider rule must not hide the restored static placements.
+        let vertices = state.composition.placed_vertices.unwrap();
+        let skin = state
+            .service
+            .register_asset(
+                AssetKind::SkinnedMesh,
+                crate::admitted_skin::pusher_skin_source_bytes(),
+            )
+            .unwrap()
+            .reference;
+        let shared = state
+            .service
+            .create_definition("Skin".into(), vec![skin])
+            .unwrap();
+        state
+            .service
+            .set_object_definition(1, Some(shared))
+            .unwrap();
+        hub.close_project().unwrap();
+        hub.opened_project(ProjectService::open(&dir));
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(
+            state.composed_program().unwrap().mesh.vertices.len(),
+            vertices
+        );
+        assert_eq!(state.composition.player.as_ref().unwrap().0, 1);
+        assert!(state.take_refusal().is_none());
+        assert!(state.service.assign_collider(1).is_err());
+        assert!(state.service.duplicate_object(1, [0.; 3]).is_err());
         hub.close_project().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
@@ -5801,6 +5831,7 @@ pub(super) mod tests {
                 "the mesh placed at the SELECTED object's own pose"
             );
         }
+        assert_creation_round_trip(editor_probe_state(&mut hub), 2);
         hub.close_project().unwrap();
         let service = crate::app::ProjectService::open(&project).unwrap();
         let counts = [1, 2].map(|id| service.object_with(id).unwrap().assets.len());
@@ -5828,6 +5859,45 @@ pub(super) mod tests {
                 "the nothing-selected import targeted the first object (the D2 view's own)"
             );
         }
+        // One identity placed twice consumes two draws. Refuse before
+        // persisting anything, from either a cached or cold preview.
+        hub.apply(Action::CreateObject);
+        hub.project_press(None, Some(1), None, false);
+        let state = editor_probe_state(&mut hub);
+        assert!(!state.composition.stale);
+        let limit = state.composition.placed_vertices.unwrap();
+        let saved = state.service.document().encode();
+        let mesh = root.join("triangle.glb");
+        for cold in [false, true] {
+            let state = editor_probe_state(&mut hub);
+            state.composition.stale = cold;
+            assert!(state.check_duplicate_preview(1, limit).is_err());
+            assert!(state.check_duplicate_preview(1, limit + 3).is_ok());
+            hub.apply(Action::Import);
+            hub.text(mesh.to_str().unwrap());
+            hub.confirm_import(limit);
+            assert!(
+                hub.error
+                    .as_deref()
+                    .unwrap()
+                    .contains("preview geometry limit")
+            );
+            let state = editor_probe_state(&mut hub);
+            assert_eq!(state.service.document().encode(), saved);
+            assert_eq!(state.composition.stale, cold);
+            hub.apply(Action::CancelImport);
+        }
+        hub.apply(Action::Import);
+        hub.text(mesh.to_str().unwrap());
+        hub.confirm_import(limit + 3);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(
+            state.composed_program().unwrap().mesh.vertices.len(),
+            limit + 3
+        );
+        state.composition.stale = true;
+        assert!(state.check_duplicate_preview(1, limit + 5).is_err());
         hub.close_project().unwrap();
         fs::remove_dir_all(&root).unwrap();
     }
@@ -6394,6 +6464,396 @@ pub(super) mod tests {
             panic!("expected a project");
         };
         state
+    }
+
+    fn assert_creation_round_trip(state: &mut ProjectScreen, id: u64) {
+        let saved = state.service.document().encode();
+        assert!(state.undo());
+        assert!(state.service.object_with(id).is_none());
+        assert!(state.redo());
+        assert_eq!(state.service.document().encode(), saved);
+        assert_eq!(state.service.load_document().unwrap().encode(), saved);
+    }
+
+    // Check an actual trace-disabled preview against a separately derived
+    // saved session. The oracle supplies tick inputs, never raw frame events.
+    fn compare_pusher_schedules(service: &ProjectService) {
+        use engine_core::MoveIntent;
+        const PERIOD: u64 = 16_666_666;
+        let start = || service.derive_saved_play_for_object(1).unwrap();
+        let mut grouped = start().into_live_preview();
+        let mut single = start().into_live_preview();
+        // This bounded test twin exposes the intermediate player states
+        // without retaining a trace in the interactive preview.
+        let mut traced = start();
+        let mut scripted = start();
+        assert!(!grouped.driver_continuation().record_trace);
+        let edge = MoveIntent {
+            look: (0.125, -0.0625),
+            jump_pressed: true,
+            ..Default::default()
+        };
+        // A focus loss cancels both pending edges before the next tick.
+        grouped.frame(Duration::ZERO, edge);
+        assert!(grouped.driver_continuation().pending_jump);
+        grouped.clear_pending_input();
+        assert_eq!(grouped.driver_continuation().pending_look, (0., 0.));
+        assert!(!grouped.driver_continuation().pending_jump);
+
+        let mut scratch =
+            engine_animation::gltf_skin::SkinEvalScratch::new(engine_animation::HUMANOID_JOINTS);
+        let mut pose = |play: &PlaySession| {
+            let mut block = engine_animation::rest_pose_block();
+            play.pusher
+                .as_ref()
+                .unwrap()
+                .pose(play.readout().tick, &mut scratch, &mut block)
+                .unwrap();
+            engine_animation::pack_pose_bytes(&block)
+        };
+        for (batches, held, buffer) in [
+            (18, play_forward(), false),
+            (
+                9,
+                MoveIntent {
+                    forward: -1,
+                    ..Default::default()
+                },
+                false,
+            ),
+            (16, play_forward(), false),
+            (
+                4,
+                MoveIntent {
+                    strafe: 1,
+                    ..Default::default()
+                },
+                true,
+            ),
+        ] {
+            for batch in 0..batches {
+                let pending = buffer && batch == 0;
+                if pending {
+                    grouped.frame(Duration::ZERO, edge);
+                    traced.frame(Duration::ZERO, edge);
+                }
+                run::advance_play(&mut grouped, Duration::from_nanos(PERIOD * 3), held, None);
+                traced.frame(Duration::from_nanos(PERIOD * 3), held);
+                for index in 0..3 {
+                    let consumed = if pending && index == 0 {
+                        MoveIntent {
+                            look: edge.look,
+                            jump_pressed: true,
+                            ..held
+                        }
+                    } else {
+                        held
+                    };
+                    single.frame(Duration::from_nanos(PERIOD), consumed);
+                    assert_eq!(scripted.run_scripted(1, |_| consumed), 1);
+                    assert_eq!(single.readout(), scripted.readout());
+                    assert_eq!(single.dynamics_state(), scripted.dynamics_state());
+                    assert_eq!(pose(&single), pose(&scripted));
+                    assert_eq!(
+                        single.pusher.as_ref().unwrap().impacts,
+                        scripted.pusher.as_ref().unwrap().impacts
+                    );
+                }
+                assert_eq!(traced.fingerprint_hex(), scripted.fingerprint_hex());
+                assert_eq!(traced.dynamics_state(), grouped.dynamics_state());
+                assert_eq!(grouped.readout(), scripted.readout());
+                assert_eq!(grouped.dynamics_state(), scripted.dynamics_state());
+                assert_eq!(pose(&grouped), pose(&scripted));
+                assert_eq!(
+                    grouped.pusher.as_ref().unwrap().impacts,
+                    scripted.pusher.as_ref().unwrap().impacts
+                );
+                assert_eq!(grouped.driver_continuation().pending_look, (0., 0.));
+                assert!(!grouped.driver_continuation().pending_jump);
+            }
+        }
+        for session in [&grouped, &single, &scripted, &traced] {
+            assert_eq!(session.refused_steps(), (0, 0));
+            assert_eq!(session.pusher.as_ref().unwrap().impacts, 2);
+        }
+
+        // Ten ticks due, eight allowed. Pausing retains the two owed
+        // ticks. An explicit step is additional and zero elapsed time
+        // on resume must drain the original debt with the new direction.
+        let mut delayed = start();
+        let mut reference = start();
+        delayed.frame(Duration::ZERO, edge);
+        delayed.pause();
+        delayed.frame(Duration::from_secs(1), edge);
+        assert_eq!(delayed.readout().tick, 0);
+        delayed.pause();
+        delayed.frame(Duration::from_nanos(PERIOD * 10), play_forward());
+        assert_eq!(delayed.readout().tick, 8);
+        assert_eq!(delayed.readout().outstanding, 2);
+        delayed.pause();
+        delayed.request_step();
+        delayed.frame(Duration::from_secs(1), edge);
+        assert_eq!(delayed.readout().tick, 9);
+        assert_eq!(delayed.readout().outstanding, 2);
+        delayed.frame(Duration::from_secs(1), edge);
+        assert_eq!(delayed.readout().tick, 9);
+        delayed.pause();
+        let reverse = MoveIntent {
+            forward: -1,
+            ..Default::default()
+        };
+        delayed.frame(Duration::ZERO, reverse);
+        assert_eq!(
+            reference.run_scripted(11, |tick| match tick {
+                0..=7 => play_forward(),
+                8 => edge,
+                _ => reverse,
+            }),
+            11
+        );
+        assert_eq!(delayed.readout(), reference.readout());
+        assert_eq!(delayed.fingerprint_hex(), reference.fingerprint_hex());
+        assert_eq!(delayed.dynamics_state(), reference.dynamics_state());
+        assert_eq!(pose(&delayed), pose(&reference));
+        assert_eq!(delayed.refused_steps(), (0, 0));
+    }
+
+    #[test]
+    fn pusher_import_place_play_stop_reopen_and_replay() {
+        use engine_animation::gltf_skin::SkinEvalScratch;
+        let root = scratch_root();
+        let (project, mut hub) = p0e2_fresh_project(&root, "Pusher");
+        hub.apply(Action::CreateObject);
+        hub.project_press(None, Some(1), None, false);
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/pusher.glb");
+        let KeyRoute::Action(import) = hub.key_route(Keycode::K, false, false) else {
+            panic!()
+        };
+        hub.apply(import);
+        hub.text(file.to_str().unwrap());
+        hub.apply(Action::ConfirmImport);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let state = editor_probe_state(&mut hub);
+        assert!(state.service.derive_saved_play_for_object(1).is_err());
+        let imported = state.service.document().encode();
+        state.step_edit(
+            &engine_shell::InputSnapshot::default(),
+            MENU_SIZE,
+            MENU_SIZE,
+        );
+        let miss = pointer_pixel([0.0, 2.8, -4.1]);
+        state.step_edit(
+            &edge_snapshot(vec![edge_press_at(miss), edge_release_at(miss)]),
+            MENU_SIZE,
+            MENU_SIZE,
+        );
+        assert_eq!(state.outliner.selected(), None);
+        assert_eq!(state.edit.held(), 2);
+        hub.apply(Action::AssignCollider);
+        assert!(hub.error.is_some());
+        assert_eq!(
+            editor_probe_state(&mut hub).service.document().encode(),
+            imported
+        );
+        hub.project_press(None, Some(1), None, false);
+        for (axis, value) in [(0, "0"), (2, "2.5")] {
+            assert!(matches!(
+                hub.project_press(Some(axis), None, None, false),
+                ProjectPress::BeginEntry
+            ));
+            hub.text(value);
+            hub.commit_inspector_entry();
+            assert!(hub.error.is_none(), "{:?}", hub.error);
+        }
+        hub.apply(Action::Save);
+        let KeyRoute::Action(assign) = hub.key_route(Keycode::G, false, false) else {
+            panic!()
+        };
+        hub.apply(assign);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let state = editor_probe_state(&mut hub);
+        assert!(state.service.derive_saved_play_for_object(2).is_err());
+        let saved = state.service.document().encode();
+        let next = state.service.next_object_id();
+        hub.apply(Action::DuplicateObject);
+        assert!(hub.error.as_deref().unwrap().contains("only one Pusher"));
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(state.outliner.selected(), Some(2));
+        assert_eq!(state.service.next_object_id(), next);
+        assert_eq!(state.service.document().encode(), saved);
+        state.composed_program().unwrap();
+        let (id, ready) = state.composition.player.unwrap();
+        assert_eq!(id, 2);
+        let mut scratch = SkinEvalScratch::new(engine_animation::HUMANOID_JOINTS);
+        assert!(
+            pusher_view::Figure::for_screen(state, &mut scratch)
+                .unwrap()
+                .is_some()
+        );
+        hub.project_press(None, Some(0), None, false);
+        hub.apply(Action::Play);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let state = editor_probe_state(&mut hub);
+        let play = state.play.as_mut().unwrap();
+        assert_eq!(play.readout().player.position, [0., 0., 2.5]);
+        assert!(play.third_person());
+        for _ in 0..55 {
+            play.frame(Duration::from_nanos(16_666_667), play_forward());
+        }
+        assert_eq!(play.dynamics().tick(), 55);
+        assert!(play.crate_translation()[2] < -0.5);
+        let actor = play.pusher.as_ref().unwrap();
+        assert_eq!(actor.impacts, 1);
+        let mut expected = ready;
+        actor.pose(55, &mut scratch, &mut expected).unwrap();
+        assert_ne!(ready, expected);
+        let scripted = state.service.pusher_replay(1).unwrap();
+        // Every host must produce this same canonical document and
+        // 150-tick trace, including the submitted pose palette.
+        assert_eq!(
+            hash_object(&saved).to_string(),
+            "b7c4facc2afdba1d79aaa6657f5f6353873ae4db0ef30a20fc0e089a355e38c4"
+        );
+        assert_eq!(
+            hash_object(scripted.as_bytes()).to_string(),
+            "99b41b0f30bf51e76dc310610d1e8042cb8cdd896cccffb0c5179166a63f91c4"
+        );
+        assert!(scripted.lines().nth(55).unwrap().contains(&format!(
+            "palette={}",
+            hash_object(&engine_animation::pack_pose_bytes(&expected))
+        )));
+        let play = state.play.as_ref().unwrap();
+        let mut world = Vec::new();
+        push_play_crate(&mut world, state, play);
+        assert_eq!(world.len(), 36, "only the moving crate is emitted as a box");
+        let figure = pusher_view::Figure::for_screen(state, &mut scratch)
+            .unwrap()
+            .unwrap();
+        let mut frame = play_submission(1., (256, 256), &world, &[], play);
+        figure.submit(&mut frame);
+        let pop = frame.scene.unwrap().population.unwrap();
+        assert_eq!(pop.npc.len(), 1);
+        assert_eq!(pop.npc_poses, &[expected]);
+        assert_eq!(pop.npc[0].transform.pos, play.presented().position);
+        hub.apply(Action::Pause);
+        let state = editor_probe_state(&mut hub);
+        let play = state.play.as_mut().unwrap();
+        play.frame(Duration::from_secs(1), play_forward());
+        assert_eq!(play.dynamics().tick(), 55);
+        play.request_step();
+        play.frame(Duration::ZERO, play_forward());
+        assert_eq!(play.dynamics().tick(), 56);
+        assert_eq!(play.pusher.as_ref().unwrap().impacts, 1);
+        hub.apply(Action::Stop);
+        assert_eq!(
+            editor_probe_state(&mut hub).service.document().encode(),
+            saved
+        );
+        hub.close_project().unwrap();
+        hub.opened_project(ProjectService::open(&project));
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(state.service.document().encode(), saved);
+        assert_eq!(state.service.pusher_replay(1).unwrap(), scripted);
+        compare_pusher_schedules(&state.service);
+        state.service.move_object(2, [0., 0., 0.]).unwrap();
+        assert!(state.service.pusher_replay(1).is_err());
+        state.service.move_object(2, [1., 0., 2.5]).unwrap();
+        let miss = state.service.pusher_replay(1).unwrap();
+        assert_ne!(miss.lines().next(), scripted.lines().next());
+        assert!(miss.lines().skip(1).all(|row| row.ends_with("impacts=0")));
+        hub.close_project().unwrap();
+        // A player created without intervening transforms exercises the
+        // creation snapshot and the redo branch after a different import.
+        let (_, mut hub) = p0e2_fresh_project(&root, "Player history");
+        hub.apply(Action::CreateObject);
+        hub.project_press(None, Some(1), None, false);
+        hub.apply(Action::ImportPusher);
+        hub.text(file.to_str().unwrap());
+        hub.apply(Action::ConfirmImport);
+        hub.apply(Action::AssignCollider);
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(state.service.object_with(2).unwrap().assets.len(), 2);
+        assert_creation_round_trip(state, 2);
+        state.service.derive_saved_play_for_object(1).unwrap();
+        assert!(state.undo());
+        assert!(state.service.can_redo());
+        state
+            .service
+            .import_pusher(1, &fs::read(file).unwrap())
+            .unwrap();
+        assert!(!state.service.can_redo());
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn explicit_art_box_collides_after_reopen_without_a_second_draw() {
+        let root = scratch_root();
+        let (project, mut hub) = p0e2_fresh_project(&root, "Static proxy");
+        hub.apply(Action::CreateObject);
+        hub.project_press(None, Some(1), None, false);
+        import_through_the_hub(&mut hub, &write_triangle(&root, "wall.glb"));
+        let state = editor_probe_state(&mut hub);
+        let before = state.service.derive_saved_play_for_object(1).unwrap();
+        let count = before.collision_world().colliders().len();
+        assert!(state.service.assign_collider(1).is_err());
+        state.service.assign_collider(2).unwrap();
+        let saved = state.service.document().encode();
+        state.service.assign_collider(2).unwrap();
+        assert_eq!(saved, state.service.document().encode());
+        hub.close_project().unwrap();
+        hub.opened_project(ProjectService::open(&project));
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(saved, state.service.document().encode());
+        state.composed_program().unwrap();
+        let play = state.service.derive_saved_play_for_object(1).unwrap();
+        assert_eq!(play.collision_world().colliders().len(), count + 1);
+        let mut world = Vec::new();
+        push_play_crate(&mut world, state, &play);
+        assert_eq!(world.len(), 36);
+        // The creation entry here came from the reopened journal.
+        assert_creation_round_trip(state, 2);
+        let assets = state.service.object_with(2).unwrap().assets.clone();
+        hub.close_project().unwrap();
+        for asset in &assets {
+            fs::remove_file(project.join("assets").join(asset.hash.hex())).unwrap();
+        }
+        hub.opened_project(ProjectService::open(&project));
+        hub.project_press(None, Some(1), None, false);
+        hub.apply(Action::Import);
+        hub.text(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../sample/crate-mesh.glb")
+                .to_str()
+                .unwrap(),
+        );
+        hub.apply(Action::ConfirmImport);
+        assert!(hub.error.as_deref().unwrap().contains("separate object"));
+        hub.apply(Action::CancelImport);
+        import_through_the_hub(&mut hub, &root.join("wall.glb"));
+        let state = editor_probe_state(&mut hub);
+        assert!(state.service.derive_saved_play_for_object(1).is_err());
+        hub.apply(Action::AssignCollider);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let state = editor_probe_state(&mut hub);
+        for asset in &assets {
+            state.service.verify_asset(asset).unwrap();
+        }
+        assert_eq!(state.service.document().encode(), saved);
+        state.service.derive_saved_play_for_object(1).unwrap();
+
+        // Never overwrite a corrupt store entry, even on explicit repair.
+        let collider = assets
+            .iter()
+            .find(|a| a.kind == AssetKind::Collider)
+            .unwrap();
+        let path = project.join("assets").join(collider.hash.hex());
+        fs::write(&path, b"corrupt").unwrap();
+        assert!(state.service.assign_collider(2).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"corrupt");
+        assert_eq!(state.service.document().encode(), saved);
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -7146,12 +7606,25 @@ pub(super) mod tests {
             .read_cooked_texture(&active)
             .expect("the store serves the active sign");
 
+        // A no-op and a refused edit preserve the pending redo. A new
+        // sign binding must invalidate it after the append succeeds.
+        let service = &mut editor_probe_state(&mut hub).service;
+        service.move_object(crate_id, [1., 0., 0.]).unwrap();
+        assert!(service.undo().unwrap().applied);
+        assert_eq!(
+            service.bind_sign(crate_id, first.reference).unwrap(),
+            definition_one
+        );
+        assert!(service.bind_sign(u64::MAX, second.reference).is_err());
+        assert!(service.can_redo());
+
         // THE SWITCH through the SAME keys: the second identity becomes
         // the active assignment through the same shared command.
         hub.apply(Action::BindSign);
         hub.text(&second.reference.hash.hex());
         hub.apply(Action::ConfirmBind);
         assert!(hub.error.is_none(), "{:?}", hub.error);
+        assert!(!editor_probe_state(&mut hub).service.can_redo());
         hub.apply(Action::Save);
         hub.apply(Action::Close);
         hub.opened_project(ProjectService::open(&dir));
@@ -7208,6 +7681,14 @@ pub(super) mod tests {
             Some((definition_two, second.reference))
         );
 
+        // Reusing an existing sign definition is an attachment edit too.
+        {
+            let service = &mut editor_probe_state(&mut hub).service;
+            service.move_object(crate_id, [2., 0., 0.]).unwrap();
+            assert!(service.undo().unwrap().applied);
+            assert!(service.can_redo());
+        }
+
         // THE PRESET KEYBOARD DOOR: Down/Down/Up selects the first readable
         // definition, Enter confirms it through the same command, and the
         // alternating switch reuses rather than minting a definition.
@@ -7241,6 +7722,7 @@ pub(super) mod tests {
         );
         hub.apply(Action::ConfirmBind);
         assert!(hub.error.is_none(), "{:?}", hub.error);
+        assert!(!editor_probe_state(&mut hub).service.can_redo());
         {
             let Screen::Project(state) = &hub.screen else {
                 panic!()
@@ -7405,7 +7887,7 @@ pub(super) mod tests {
     fn collision_authoring_selection_difference_and_stop_preserve_authorship() {
         let root = scratch_root();
         let mesh_path = write_triangle(&root, "triangle.glb");
-        let (_project, mut hub) = p0e2_fresh_project(&root, "Selection And Stop");
+        let (project, mut hub) = p0e2_fresh_project(&root, "Selection And Stop");
         {
             let Screen::Project(state) = &mut hub.screen else {
                 panic!("the project stays open");
@@ -7520,6 +8002,32 @@ pub(super) mod tests {
                 state.outliner.selected(),
             )
         };
+        // Move the selected parent without saving. Its child must move
+        // by the same amount, while the saved query still sees the old room.
+        editor_probe_state(&mut hub).edit.restore([3., 0., 0.]);
+        hub.apply(Action::Play);
+        let preview = {
+            let state = editor_probe_state(&mut hub);
+            let saved = state.service.derive_saved_play_for_object(2).unwrap();
+            assert_eq!(saved.crate_translation(), [2., 0., 0.]);
+            let live = state.play.as_ref().unwrap();
+            assert_eq!(live.crate_translation(), [3., 0., 0.]);
+            let boxes = live.collision_world().colliders();
+            // The last two proxies are the child and the moving parent.
+            assert_eq!(boxes[boxes.len() - 2].min, [2.5, 0., -0.5]);
+            assert_eq!(boxes.last().unwrap().min, [2.5, 0., -0.5]);
+            boxes.to_vec()
+        };
+        hub.apply(Action::Stop);
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.close_project().unwrap();
+        hub.opened_project(ProjectService::open(&project));
+        let saved = editor_probe_state(&mut hub)
+            .service
+            .derive_saved_play_for_object(2)
+            .unwrap();
+        assert_eq!(saved.collision_world().colliders(), preview);
         hub.close_project().unwrap();
         fs::remove_dir_all(root).unwrap();
         assert_eq!(

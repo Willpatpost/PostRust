@@ -2,17 +2,13 @@
 
 use super::soak::{confirmed_publications, publication_terminal};
 use super::{
-    ActionRecord, CloseSummary, DemoOptions, LaunchReport, PersistDemo, PublicationState,
-    region_credit_sum, region_signal_sum,
+    ActionRecord, CloseSummary, DemoOptions, LaunchReport, PublicationState, region_credit_sum,
+    region_signal_sum,
 };
 use crate::region::stage4_state_fingerprint_hex;
-use crate::sim::SimConfig;
-use crate::soak_evidence::{
-    EvidenceCollector, EvidenceOutcome, EvidenceRecord, PersistenceKind, PersistenceSample,
-};
+use crate::soak_evidence::EvidenceOutcome;
 use crate::soak_scenario::{STAGE6_SCENARIO_SEED, ScenarioRunReport, SoakScenario};
 use engine_core::Tick;
-use std::time::Instant;
 
 /// The headless run's complete report — the integration tests'
 /// assertion surface and the development-workspace evidence.
@@ -220,73 +216,12 @@ pub fn run_persist_demo_headless(options: DemoOptions) -> Result<HeadlessReport,
                 .into(),
         );
     }
-    let timing = SimConfig::default();
-    // S6-C1: the collector starts BEFORE the campaign opens — the
-    // open/recovery boundary is the first latency family. A start
-    // failure is a visible error before any session exists (nothing
-    // to close); an open failure after the collector started
-    // finalizes the (empty) evidence package before returning.
-    let collector = match options.evidence.clone() {
-        Some(config) => Some(
-            EvidenceCollector::start(config)
-                .map_err(|error| format!("start the evidence collector: {error}"))?,
-        ),
-        None => None,
-    };
-    if let Some(evidence) = &collector
-        && options.evidence_fail_writes
-    {
-        evidence.fault_control().set_fail_writes(true);
-    }
-    let open_start = Instant::now();
-    let (mut demo, launch) = match PersistDemo::open_or_recover(&options.campaign_dir, timing) {
-        Ok(opened) => opened,
-        Err(error) => {
-            if let Some(evidence) = collector {
-                let _ = evidence.finalize();
-            }
-            return Err(error);
-        }
-    };
-    if let Some(evidence) = collector {
+    let (mut demo, launch) = super::launch::open(&options, |evidence| {
         evidence.note_metadata("mode", "headless");
         evidence.note_metadata("platform", std::env::consts::OS);
         evidence.note_metadata("headless_ticks", &options.headless_ticks.to_string());
-        // E5: the BINARY's build provenance — the build-time stamp
-        // from build.rs, never a runtime checkout query (the
-        // runbooks verify the runtime checkout independently before
-        // the run, keeping the two records separate). The values
-        // are the honest trichotomy (clean / dirty / unknown) plus
-        // the source disclosure: the manifest either identifies the
-        // built revision or explicitly discloses that it cannot.
-        evidence.note_metadata("git_commit", env!("S7_GIT_COMMIT"));
-        evidence.note_metadata("git_dirty", env!("S7_GIT_DIRTY"));
-        evidence.note_metadata("git_provenance", env!("S7_GIT_PROVENANCE"));
-        if let Some(id) = options.scenario {
-            evidence.note_metadata("scenario", id.as_str());
-            evidence.note_metadata(
-                "scenario_seed",
-                &options
-                    .scenario_seed
-                    .unwrap_or(STAGE6_SCENARIO_SEED)
-                    .to_string(),
-            );
-        }
-        evidence.produce(EvidenceRecord::Persistence(PersistenceSample {
-            kind: PersistenceKind::Recovery,
-            wall_offset_ms: evidence.wall_offset_ms(),
-            tick: demo.start_tick(),
-            latency_ms: Some(open_start.elapsed().as_secs_f64() * 1000.0),
-            outcome: if launch.founded {
-                "founded+anchor".into()
-            } else {
-                "recovered".into()
-            },
-            revision: launch.anchor_revision.map(|revision| revision.to_string()),
-        }));
-        demo.attach_evidence(evidence);
-    }
-    demo.emit_founding_transitions();
+        super::launch::record_build_and_scenario(evidence, &options);
+    })?;
     // S6-C3: the accelerated headless replay — the same tick-indexed
     // scenario driving the same campaign lifecycle (the deterministic
     // evidence path; the graphical integrated soak is the wall-clock

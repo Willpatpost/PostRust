@@ -15,7 +15,9 @@
 //! Focus-loss discipline: on `WindowEvent::FocusLost` every held key is
 //! cleared and unconsumed mouse deltas are discarded, so stuck keys and
 //! stale look deltas cannot survive a focus change; fresh input is
-//! required after focus is regained.
+//! required after focus is regained. Queued presses and relative motion
+//! cannot rebuild intent while unfocused or minimized. Releases, absolute
+//! pointer positions and mapped repeat counts remain observable.
 //!
 //! Key-identity contract: the intent surface is keyed by `Keycode` —
 //! SDL's layout-mapped virtual key. Key events carrying only a
@@ -271,6 +273,9 @@ pub struct InputState {
     /// SDL points (== pixels while the shell builds no high-DPI
     /// window — see [`InputSnapshot::resized`] for the contract).
     resized: Option<(u32, u32)>,
+    // Persistent across polls. Unlike the two edge flags this records
+    // which focus event came last, even partway through a batch.
+    window_unfocused: bool,
     focus_gained: bool,
     focus_lost: bool,
     minimized: bool,
@@ -337,6 +342,7 @@ impl InputState {
             mouse_released: Vec::new(),
             input_edges: Vec::new(),
             resized: None,
+            window_unfocused: false,
             focus_gained: false,
             focus_lost: false,
             minimized: false,
@@ -489,6 +495,7 @@ impl InputState {
 
     /// Processes one SDL event into the accumulators.
     pub fn process(&mut self, event: &Event) {
+        let active = !self.window_unfocused && !self.window_minimized;
         match event {
             Event::Quit { .. } => self.quit_requested = true,
             Event::Window { win_event, .. } => self.process_window(*win_event),
@@ -510,7 +517,7 @@ impl InputState {
             } => {
                 if *repeat {
                     self.key_repeats += 1;
-                } else if self.keys_held.insert(*key) {
+                } else if active && self.keys_held.insert(*key) {
                     self.keys_pressed.push(*key);
                     // M2 cancellation: a fresh Esc PRESS aborts the
                     // pending interaction (repeats are not presses —
@@ -542,7 +549,7 @@ impl InputState {
                     position: (*x, *y),
                     focus_owner: self.recorded_focus_owner(),
                 });
-                if self.relative_capture {
+                if active && self.relative_capture {
                     self.look_delta.0 += *xrel;
                     self.look_delta.1 += *yrel;
                 }
@@ -589,8 +596,12 @@ impl InputState {
                 // [`InputSnapshot::resized`] contract).
                 self.resized = Some((width.max(0) as u32, height.max(0) as u32));
             }
-            WindowEvent::FocusGained => self.focus_gained = true,
+            WindowEvent::FocusGained => {
+                self.window_unfocused = false;
+                self.focus_gained = true;
+            }
             WindowEvent::FocusLost => {
+                self.window_unfocused = true;
                 self.focus_lost = true;
                 // Anti-stuck-key and stale-delta discipline: nothing held
                 // before a focus loss survives it.
